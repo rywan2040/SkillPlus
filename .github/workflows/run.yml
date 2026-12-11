@@ -15,8 +15,20 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Run 5-run lifecycle demo
+      - name: Run main lifecycle demo
         run: python main.py
+
+      - name: Run deploy demo (ops domain)
+        run: python demo_deploy.py
+
+      - name: Run bootstrap demo (cold start)
+        run: python demo_bootstrap.py
+
+      - name: Run feedback demo (blind vs guided)
+        run: python demo_feedback.py
+
+      - name: Run no-human demo
+        run: python demo_no_human.py
 
       - name: Show proposition index
         run: cat workspace/propositions.ndjson

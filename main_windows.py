@@ -24,9 +24,9 @@ from ybkit import (
     YBActionKind, YBRunOutcome, YBDimensionKind, YBSkillErrorType,
     YBSkillState, YBPoint, YBSkillAction, YBSkill, YBSkillLoader,
     YBScreenshotPerception, YBCompositePerception,
-    YBFilePropositionStore, YBTraceLog, YBDimensionRegistry,
+    YBFilePropositionStore, YBTraceLog, YBBehaviorRegistry,
     YBAutonomousConvergence, YBCollaborativeConvergence, YBConvergenceScheduler,
-    YBSkillExecutor,
+    YBBehaviorSynthesizer, YBBehavior, YBSkillExecutor, YBContextFingerprint,
 )
 
 # ---------------------------------------------------------------------------
@@ -162,21 +162,40 @@ class YBWindowsShellExecutor:
 # Collaborative sink: human fills the correct entry
 # ---------------------------------------------------------------------------
 
+class YBWindowsSynthesizer(YBBehaviorSynthesizer):
+    """LLM proposes candidate seeds; correctness is decided by reality, not by the LLM."""
+
+    def synthesize(self, p, state, behavior):
+        print(f"  [Synthesizer] LLM 提出候选行为种子（未验证）：观测键={sorted(state.snapshot().keys())}")
+        return [{
+            "kind": YBDimensionKind.ENTRY_ALIAS,
+            "action_params": {"command": 'open -a "Safari"'},  # wrong on Windows
+            "verify_expr": "browser_running == true",
+            "source_path": "llm-synthesized:guess-safari",
+        }]
+
+
 class YBDemoSink:
+    """Human supplies a BEHAVIOR SEED: action + how to judge success."""
+
     def __init__(self, executor: YBWindowsShellExecutor) -> None:
         self._executor = executor
         self._answered = False
 
-    def ask(self, question: str, proposition_id: str) -> tuple[str | None, YBDimensionKind]:
+    def ask(self, question: str, proposition_id: str) -> dict | None:
         print(f"  [Collaborative] asking: {question}")
         if self._answered:
             print(f"  [Collaborative] already answered, returning None")
-            return None, YBDimensionKind.ENTRY_ALIAS
+            return None
         self._answered = True
-        # Human says: use Microsoft Edge
         cmd = 'open -a "Microsoft Edge"'
         self._executor.allow_command(cmd)
-        return cmd, YBDimensionKind.ENTRY_ALIAS
+        return {
+            "kind": YBDimensionKind.ENTRY_ALIAS,
+            "action_params": {"command": cmd},
+            "verify_expr": "browser_running == true",
+            "source_path": "collaborative:human-seed(Edge)",
+        }
 
 
 # ---------------------------------------------------------------------------
@@ -230,12 +249,14 @@ def main() -> None:
 
     store = YBFilePropositionStore(prop_path, recall_threshold=0.50)
     trace = YBTraceLog(trace_path)
-    registry = YBDimensionRegistry()
+    registry = YBBehaviorRegistry()
 
+    synthesizer = YBWindowsSynthesizer()
     sink = YBDemoSink(shell)
-    autonomous = YBAutonomousConvergence()
+    autonomous = YBAutonomousConvergence(synthesizer=synthesizer, registry=registry)
     collab = YBCollaborativeConvergence(sink)
-    scheduler = YBConvergenceScheduler(autonomous, collab, store, max_attempts=3)
+    scheduler = YBConvergenceScheduler(autonomous, collab, store, max_attempts=3,
+                                       synthesizer=synthesizer)
 
     executor = YBSkillExecutor(
         perception=perception,
@@ -246,8 +267,7 @@ def main() -> None:
         trace=trace,
     )
 
-    known_keys = {"browser_running", "chrome_icon_confidence", "chrome_icon_anchor"}
-    loader = YBSkillLoader(known_keys)
+    loader = YBSkillLoader()
     skill, err = loader.load_from_json(DEMO_JSON)
     if skill is None:
         print(f"Config validation failed: {err}")
@@ -285,6 +305,11 @@ def main() -> None:
               f"proposition={pid or '-'} "
               f"failureType={failure.type if failure else '-'}")
         time.sleep(0.15)
+
+    print(f"\n{'=' * 64}\n  Behavior pool (status: provisional / verified / rejected)")
+    print(f"{'=' * 64}")
+    for row in registry.all_with_status():
+        print(f"  - intent={row['intent']} source={row['source']} status={row['status']}")
 
     # Print results
     print(f"\n{'='*60}")

@@ -1,0 +1,26 @@
+{
+  "name": "deploy_service",
+  "goal": "将服务发布到目标环境",
+  "actions": [
+    {
+      "name": "deploy_default",
+      "kind": "shell",
+      "params": {"command": "deploy svc --env staging"},
+      "pre": "target_env == 'staging'",
+      "post": "deploy_healthy == true",
+      "timeout": 1.0,
+      "poll_interval": 0.2
+    },
+    {
+      "name": "deploy_prod_default",
+      "kind": "shell",
+      "params": {"command": "deploy svc --env prod"},
+      "pre": "target_env == 'prod'",
+      "post": "deploy_healthy == true",
+      "timeout": 1.0,
+      "poll_interval": 0.2
+    }
+  ],
+  "fallback_order": ["deploy_default", "deploy_prod_default"],
+  "sub_skills": []
+}
