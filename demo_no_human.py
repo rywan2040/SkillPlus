@@ -24,6 +24,7 @@ from ybkit import (
     YBFilePropositionStore, YBTraceLog, YBBehaviorRegistry,
     YBAutonomousConvergence, YBCollaborativeConvergence, YBConvergenceScheduler,
     YBBehaviorSynthesizer, YBSkillExecutor, YBContextFingerprint,
+    configure_utf8_output,
 )
 
 WORKSPACE = Path("workspace")
@@ -124,7 +125,7 @@ def run_case(label: str, correct: str, guesses: list[str], runs: int = 8):
     scheduler = YBConvergenceScheduler(
         YBAutonomousConvergence(synthesizer=syn, registry=registry),
         YBCollaborativeConvergence(NoHumanSink()),
-        store, max_attempts=5, synthesizer=syn,
+        store, max_attempts=5, synthesizer=syn, registry=registry,
     )
     ex = YBSkillExecutor(ServicePerception(world), ServiceExecution(world),
                          store, registry, scheduler, trace)
@@ -176,4 +177,5 @@ def main() -> None:
 
 
 if __name__ == "__main__":
+    configure_utf8_output()
     main()

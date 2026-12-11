@@ -22,22 +22,67 @@ from ybkit import (
     YBAutonomousConvergence, YBCollaborativeConvergence, YBConvergenceScheduler,
     YBSkillExecutor, YBContextFingerprint,
     YBPerception, YBActionExecution, YBClarificationSink,
-    YBBehaviorSynthesizer, YBBehavior,
+    YBBehaviorSynthesizer, YBBehavior, configure_utf8_output,
 )
 
+import http.cookiejar
+import ipaddress
+import socket
 import urllib.request
 import urllib.parse
-import http.cookiejar
 
 # ---------------------------------------------------------------------------
 # HTTP Perception: read the world (what page are we on, what's the form state)
 # ---------------------------------------------------------------------------
 
+def _validate_public_http_url(url: str) -> str:
+    """Allow only public HTTP(S) URLs; reject local/file/private targets."""
+    if not isinstance(url, str) or not url:
+        raise ValueError("url must be a non-empty string")
+    parsed = urllib.parse.urlsplit(url)
+    if parsed.scheme not in ("http", "https"):
+        raise ValueError(f"unsupported URL scheme: {parsed.scheme!r}")
+    host = parsed.hostname
+    if not host:
+        raise ValueError("url must include a host")
+    if host.lower() == "localhost" or host.lower().endswith(".localhost"):
+        raise ValueError("localhost URLs are not allowed")
+    try:
+        port = parsed.port or (443 if parsed.scheme == "https" else 80)
+        addresses = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    except OSError as e:
+        raise ValueError(f"cannot resolve URL host: {host}") from e
+    if not addresses:
+        raise ValueError(f"cannot resolve URL host: {host}")
+    for info in addresses:
+        ip = ipaddress.ip_address(info[4][0])
+        if (ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved
+                or ip.is_multicast or ip.is_unspecified):
+            raise ValueError(f"non-public URL address is not allowed: {ip}")
+    return url
+
+
+def _validate_demo_url(url: str) -> str:
+    """Restrict this demo to httpbin.org and require a public HTTP(S) target."""
+    _validate_public_http_url(url)
+    host = urllib.parse.urlsplit(url).hostname or ""
+    if host.lower() not in {"httpbin.org", "www.httpbin.org"}:
+        raise ValueError(f"URL host is outside this demo's allowlist: {host}")
+    return url
+
+
+class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        _validate_demo_url(newurl)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
 class YBHttpPerception(YBPerception):
     def __init__(self) -> None:
         self.cookie_jar = http.cookiejar.CookieJar()
         self.opener = urllib.request.build_opener(
-            urllib.request.HTTPCookieProcessor(self.cookie_jar)
+            urllib.request.HTTPCookieProcessor(self.cookie_jar),
+            _SafeRedirectHandler(),
         )
         self.last_page = ""
         self.last_status = 0
@@ -46,7 +91,8 @@ class YBHttpPerception(YBPerception):
         state = YBSkillState()
         try:
             # Read the current page
-            resp = self.opener.open("https://httpbin.org/html", timeout=10)
+            url = _validate_demo_url("https://httpbin.org/html")
+            resp = self.opener.open(url, timeout=10)
             html = resp.read().decode("utf-8", errors="replace")
             self.last_page = html
             self.last_status = resp.getcode()
@@ -72,14 +118,13 @@ class YBHttpPerception(YBPerception):
             state.set_bool("on_registration_page", False)
             state.set_bool("registration_succeeded", False)
             print(f"  [HTTP Perception] error: {e}")
+            return state, e
 
         return state, None
 
     def navigate(self, url: str) -> None:
-        try:
-            self.opener.open(url, timeout=10)
-        except Exception as e:
-            print(f"  [HTTP navigate] error: {e}")
+        _validate_demo_url(url)
+        self.opener.open(url, timeout=10)
 
 
 # ---------------------------------------------------------------------------
@@ -119,7 +164,10 @@ class YBHttpExecutor(YBActionExecution):
                         "https://httpbin.org/post", data=data, timeout=10
                     )
                     result = json.loads(resp.read().decode())
-                    print(f"  [HTTP Action] response: {json.dumps(result.get('json', {}), indent=2)[:200]}")
+                    safe_result = dict(result.get("json", {}))
+                    if "password" in safe_result:
+                        safe_result["password"] = "***"
+                    print(f"  [HTTP Action] response: {json.dumps(safe_result, indent=2)[:200]}")
                     return True, None
                 except Exception as e:
                     print(f"  [HTTP Action] submit failed: {e}")
@@ -127,10 +175,10 @@ class YBHttpExecutor(YBActionExecution):
 
             elif action_type == "post_data":
                 # Just post some data to httpbin to simulate an action
-                url = params.get("url", "https://httpbin.org/post")
+                url = _validate_demo_url(params.get("url", "https://httpbin.org/post"))
                 data = json.dumps(params.get("data", {})).encode()
                 req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json"})
-                resp = urllib.request.urlopen(req, timeout=10)
+                resp = self._perception.opener.open(req, timeout=10)
                 result = json.loads(resp.read().decode())
                 print(f"  [HTTP Action] posted to {url}, got response")
                 return True, None
@@ -245,7 +293,7 @@ def main() -> None:
     autonomous = YBAutonomousConvergence(synthesizer=synthesizer, registry=registry)
     collab = YBCollaborativeConvergence(sink)
     scheduler = YBConvergenceScheduler(autonomous, collab, store, max_attempts=3,
-                                       synthesizer=synthesizer)
+                                       synthesizer=synthesizer, registry=registry)
 
     skill_executor = YBSkillExecutor(
         perception=perception,
@@ -297,4 +345,5 @@ def main() -> None:
 
 
 if __name__ == "__main__":
+    configure_utf8_output()
     main()

@@ -1,4 +1,6 @@
 //  YBSkillKit.m
+//  ARCHIVED PROTOTYPE — not maintained. ybkit.py is the authoritative implementation;
+//  this file is kept only for provenance of the original Objective-C sketch.
 #import "YBSkillKit.h"
 #import <dispatch/dispatch.h>
 

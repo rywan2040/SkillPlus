@@ -1,4 +1,6 @@
 //  main.m
+//  ARCHIVED PROTOTYPE — not maintained. Python demos are authoritative;
+//  this file is kept only for provenance of the original Objective-C sketch.
 //  端到端演示（对应三份材料 + 本对话）：
 //   第1次  无指挥：只按原有动作模板硬试 → 全部后置断言不满足 → 挂起为未闭合命题
 //   第2/3次 相似场景召回：自主换工具收束失败 → 置信度衰减

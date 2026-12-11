@@ -23,6 +23,7 @@ from ybkit import (
     YBFilePropositionStore, YBTraceLog, YBBehaviorRegistry,
     YBAutonomousConvergence, YBCollaborativeConvergence, YBConvergenceScheduler,
     YBBehaviorSynthesizer, YBSkillExecutor, YBContextFingerprint,
+    configure_utf8_output,
 )
 
 WORKSPACE = Path("workspace")
@@ -138,14 +139,14 @@ def run_pipeline(skill, label: str) -> str:
     scheduler = YBConvergenceScheduler(
         YBAutonomousConvergence(synthesizer=syn, registry=registry),
         YBCollaborativeConvergence(AppSink()),
-        store, max_attempts=3, synthesizer=syn,
+        store, max_attempts=3, synthesizer=syn, registry=registry,
     )
     ex = YBSkillExecutor(AppPerception(world), AppExecution(world),
                          store, registry, scheduler, trace)
     outcomes = []
-    for i in range(5):
-        if i == 4:
-            world.running = False  # 重置，验证内化行为
+    for i in range(6):
+        if i >= 4:
+            world.running = False  # 重置，验证内化行为能否自己命中
         outcome, _f, _p = ex.run_skill(skill)
         outcomes.append(outcome)
     return " -> ".join(outcomes)
@@ -174,7 +175,7 @@ def main() -> None:
         print(f"  入口归一: source={source} name={skill.name} goal={skill.goal} "
               f"actions={len(skill.actions)}")
         result = run_pipeline(skill, label)
-        print(f"  流程结果: Suspended -> Converged -> ... -> 复用  =  {result}")
+        print(f"  流程结果（实际逐轮 outcome）: {result}")
 
     print("\n" + "#" * 64)
     print("  结论：三种介入方式都先归一到通过校验的 YBSkill；")
@@ -183,4 +184,5 @@ def main() -> None:
 
 
 if __name__ == "__main__":
+    configure_utf8_output()
     main()

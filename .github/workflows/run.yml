@@ -1,34 +1,69 @@
-name: Run Demo
+name: Run Demo and Regression
 
 on:
   push:
     branches: [main]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   demo:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
 
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+          cache: pip
 
-      - name: Run main lifecycle demo
-        run: python main.py
+      - name: Install dependencies
+        run: python -m pip install -r requirements-dev.txt
 
-      - name: Run deploy demo (ops domain)
-        run: python demo_deploy.py
+      - name: Syntax check
+        run: python -m compileall -q .
 
-      - name: Run bootstrap demo (cold start)
-        run: python demo_bootstrap.py
+      - name: Regression tests
+        timeout-minutes: 3
+        run: |
+          python test_defect_fixes.py
+          python test_hardening.py
+          python test_mcp_surface.py
 
-      - name: Run feedback demo (blind vs guided)
-        run: python demo_feedback.py
+      - name: Pytest suite
+        timeout-minutes: 3
+        run: python -m pytest -q
 
-      - name: Run no-human demo
-        run: python demo_no_human.py
+      - name: Offline lifecycle demo
+        timeout-minutes: 3
+        run: python main.py > main.log
+
+      - name: Feedback channel demo
+        timeout-minutes: 2
+        run: python demo_feedback.py > feedback.log
+
+      - name: No-human demo
+        timeout-minutes: 2
+        run: python demo_no_human.py > no_human.log
+
+      - name: Bootstrap and deploy demos
+        timeout-minutes: 3
+        run: |
+          python demo_bootstrap.py > bootstrap.log
+          python demo_deploy.py > deploy.log
+
+      - name: Fresh clone smoke test
+        timeout-minutes: 3
+        run: |
+          rm -rf "$RUNNER_TEMP/skillplus-clone"
+          git clone --quiet . "$RUNNER_TEMP/skillplus-clone"
+          cd "$RUNNER_TEMP/skillplus-clone"
+          python -m compileall -q .
+          python main.py > clone-main.log
+          python -m pytest -q test_regressions.py
 
       - name: Show proposition index
         run: cat workspace/propositions.ndjson

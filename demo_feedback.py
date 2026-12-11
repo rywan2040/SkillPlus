@@ -18,7 +18,7 @@ from ybkit import (
     YBBehaviorSynthesizer, YBSkillBehavior, YBAutonomousConvergence,
     YBSkillState, YBSkillAction, YBSkill, YBPerception, YBActionExecution,
     YBContextFingerprint, YBOpenProposition, YBDimensionKind,
-    YBSynthesisFeedback, YBFeedbackItem,
+    YBSynthesisFeedback, YBFeedbackItem, configure_utf8_output,
 )
 
 CORRECT = "start svc --mode=daemon"
@@ -164,4 +164,5 @@ def main() -> None:
 
 
 if __name__ == "__main__":
+    configure_utf8_output()
     main()

@@ -1,13 +1,14 @@
 """
-Demo: 5-run lifecycle of the Skill+Proposition convergence framework.
+Demo: 6-run lifecycle of the Skill+Proposition convergence framework.
 
 Run 1: No指挥 — old action templates only -> all post-conditions fail -> suspend
-Run 2: Similar recall -> synthesizer cannot grow a behavior, autonomous retry fails
-Run 3: Recall again -> still fails -> confidence decay
-Run 4: Autonomous fails >=2 -> collaborative -> human fills a BEHAVIOR SEED
-       (action + verify) -> child behavior spawned -> converged -> internalized
-Run 5: World reset; proposition closed -> child behavior's policy generates the
-       candidate autonomously -> success (no human, no old template)
+Run 2: Similar recall -> synthesizer proposes a seed -> reality rejects it
+Run 3: Recall again -> same guess stays rejected -> confidence decay
+Run 4: Autonomous still fails -> stagnation keeps climbing
+Run 5: Collaborative -> human fills a BEHAVIOR SEED (action + verify)
+       -> child behavior spawned -> reality verifies it -> converged
+Run 6: World reset; the internalized behavior's policy picks the verified
+       branch on its own -> success (no human, no old template)
 
 Usage: python main.py
 """
@@ -26,7 +27,7 @@ from ybkit import (
     YBFilePropositionStore, YBTraceLog, YBBehaviorRegistry,
     YBAutonomousConvergence, YBCollaborativeConvergence, YBConvergenceScheduler,
     YBBehaviorSynthesizer, YBBehavior, YBBehaviorStatus,
-    YBSkillExecutor, YBContextFingerprint,
+    YBSkillExecutor, YBContextFingerprint, configure_utf8_output,
 )
 
 
@@ -145,7 +146,10 @@ def main() -> None:
             f.unlink()
 
     world = YBWorld()
-    perception = YBCompositePerception([YBScriptedPerception(world), YBScreenshotPerception(_make_shot_state)])
+    perception = YBCompositePerception([
+        YBScriptedPerception(world),
+        YBScreenshotPerception(_make_shot_state, capture=_scripted_capture),
+    ])
     shell = YBWorldShellExecutor(world)
 
     store = YBFilePropositionStore(prop_path, recall_threshold=0.50)
@@ -157,7 +161,7 @@ def main() -> None:
     autonomous = YBAutonomousConvergence(synthesizer=synthesizer, registry=registry)
     scheduler = YBConvergenceScheduler(
         autonomous, YBCollaborativeConvergence(sink), store, max_attempts=3,
-        synthesizer=synthesizer,
+        synthesizer=synthesizer, registry=registry,
     )
 
     executor = YBSkillExecutor(
@@ -175,12 +179,13 @@ def main() -> None:
         "Run 1 · No指挥 (finding path on old map)",
         "Run 2 · Recall -> LLM synthesizes seed -> provisional rejected by reality",
         "Run 3 · Recall again -> same guess stays rejected, confidence decay",
-        "Run 4 · Autonomous fails >=2 -> human seeds correct BEHAVIOR -> verified",
-        "Run 5 · World reset -> child behavior policy succeeds autonomously",
+        "Run 4 · Autonomous still fails -> stagnation keeps climbing",
+        "Run 5 · Collaborative -> human seeds correct BEHAVIOR -> verified",
+        "Run 6 · World reset -> internalized behavior's policy succeeds on its own",
     ]
 
     for i, title in enumerate(titles):
-        if i == 4:
+        if i >= 4:
             world.browser_running = False
         print(f"\n{'=' * 64}\n  {title}\n{'=' * 64}")
         outcome, failure, pid = executor.run_skill(skill)
@@ -201,7 +206,12 @@ def main() -> None:
     print(trace_path.read_text(encoding="utf-8") if trace_path.exists() else "  (empty)")
 
 
-def _make_shot_state() -> YBSkillState:
+def _scripted_capture() -> bytes:
+    """There is no real screen in this demo; the frame is scripted, not empty."""
+    return b"scripted-frame"
+
+
+def _make_shot_state(png: bytes) -> YBSkillState:
     s = YBSkillState()
     s.set_number("chrome_icon_confidence", 0.40)
     s.set_point("chrome_icon_anchor", YBPoint(120, 80))
@@ -292,7 +302,7 @@ def demo_branching() -> None:
         scheduler = YBConvergenceScheduler(
             YBAutonomousConvergence(synthesizer=syn, registry=registry),
             YBCollaborativeConvergence(_NullSink()),
-            store, max_attempts=2, synthesizer=syn,
+            store, max_attempts=2, synthesizer=syn, registry=registry,
         )
         executor = YBSkillExecutor(perception, login, store, registry, scheduler, trace)
         outcome, _failure, _pid = executor.run_skill(base_skill)
@@ -323,5 +333,6 @@ def demo_branching() -> None:
 
 
 if __name__ == "__main__":
+    configure_utf8_output()
     main()
     demo_branching()

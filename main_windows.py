@@ -18,6 +18,7 @@ import sys
 import time
 import uuid
 from pathlib import Path
+from typing import Callable
 
 sys.path.insert(0, str(Path(__file__).parent))
 from ybkit import (
@@ -27,6 +28,7 @@ from ybkit import (
     YBFilePropositionStore, YBTraceLog, YBBehaviorRegistry,
     YBAutonomousConvergence, YBCollaborativeConvergence, YBConvergenceScheduler,
     YBBehaviorSynthesizer, YBBehavior, YBSkillExecutor, YBContextFingerprint,
+    configure_utf8_output,
 )
 
 # ---------------------------------------------------------------------------
@@ -42,9 +44,15 @@ class YBWindowsPerception:
         "firefox": "firefox.exe",
     }
 
-    def __init__(self) -> None:
+    def __init__(self, launched: Callable[[], bool] | None = None) -> None:
         self._running = False
         self._which = None
+        self._launched = launched
+        self._ignore_running_once = False
+
+    def ignore_running_once(self) -> None:
+        """Simulate a fresh world for one observation without killing processes."""
+        self._ignore_running_once = True
 
     def observe(self) -> tuple[YBSkillState, Exception | None]:
         state = YBSkillState()
@@ -68,10 +76,16 @@ class YBWindowsPerception:
             )
             firefox_running = b"firefox.exe" in result3.stdout.lower()
 
-            running = chrome_running or edge_running or firefox_running
+            actual_running = chrome_running or edge_running or firefox_running
             which = ("chrome" if chrome_running else
                      "msedge" if edge_running else
                      "firefox" if firefox_running else None)
+            demo_launched = self._launched() if self._launched is not None else True
+            running = actual_running and demo_launched
+            if self._ignore_running_once:
+                self._ignore_running_once = False
+                running = False
+                which = None
 
             self._running = running
             self._which = which
@@ -107,14 +121,20 @@ class YBWindowsShellExecutor:
 
     def __init__(self) -> None:
         self._allowed: set[str] = set()
+        self._launched = False
         # Old template uses a command that doesn't work on Windows
         self._wrong_commands = {"open -a Safari", "open -a safari"}
+
+    @property
+    def has_launched(self) -> bool:
+        return self._launched
 
     def allow_command(self, command: str) -> None:
         self._allowed.add(command)
 
     def execute(self, action: YBSkillAction, state: YBSkillState) -> tuple[bool, Exception | None]:
-        cmd = action.params.get("command", "").strip()
+        raw_cmd = action.params.get("command", "").strip()
+        cmd = raw_cmd
 
         # Normalize macOS-style commands to Windows
         if cmd.startswith("open -a"):
@@ -137,7 +157,7 @@ class YBWindowsShellExecutor:
 
         # Check if this is a command we should actually execute
         # Simulate: model can't find the right entry until collaborative provides it
-        is_allowed = cmd in self._allowed
+        is_allowed = raw_cmd in self._allowed or cmd in self._allowed
 
         # Also allow commands that are obviously correct (for run 5 internalization)
         is_correct_browser = cmd in ("start chrome", "start msedge", "start firefox")
@@ -151,6 +171,7 @@ class YBWindowsShellExecutor:
         print(f"  [Windows] shell → {cmd} (launching...)")
         try:
             subprocess.Popen(cmd, shell=True)
+            self._launched = True
             time.sleep(1.0)  # give it time to start
             return True, None
         except Exception as e:
@@ -244,8 +265,8 @@ def main() -> None:
         if f.exists():
             f.unlink()
 
-    perception = YBWindowsPerception()
     shell = YBWindowsShellExecutor()
+    perception = YBWindowsPerception(lambda: shell.has_launched)
 
     store = YBFilePropositionStore(prop_path, recall_threshold=0.50)
     trace = YBTraceLog(trace_path)
@@ -256,7 +277,7 @@ def main() -> None:
     autonomous = YBAutonomousConvergence(synthesizer=synthesizer, registry=registry)
     collab = YBCollaborativeConvergence(sink)
     scheduler = YBConvergenceScheduler(autonomous, collab, store, max_attempts=3,
-                                       synthesizer=synthesizer)
+                                       synthesizer=synthesizer, registry=registry)
 
     executor = YBSkillExecutor(
         perception=perception,
@@ -283,12 +304,11 @@ def main() -> None:
 
     for i, title in enumerate(titles):
         if i == 4:
-            # Reset: kill any browser that was opened
-            print("  [Reset] killing browser processes...")
-            for proc in ["chrome.exe", "msedge.exe", "firefox.exe"]:
-                subprocess.run(["taskkill", "/F", "/IM", proc],
-                               capture_output=True, timeout=5)
-            time.sleep(0.5)
+            # Simulate a fresh world for one observation. Never kill processes:
+            # the user may have unrelated browsers with unsaved work open.
+            print("  [Reset] simulating a fresh browser state...")
+            perception.ignore_running_once()
+            time.sleep(0.1)
 
         print(f"\n{'='*60}")
         print(f"  {title}")
@@ -330,4 +350,5 @@ def main() -> None:
 
 
 if __name__ == "__main__":
+    configure_utf8_output()
     main()

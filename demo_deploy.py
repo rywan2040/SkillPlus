@@ -23,6 +23,7 @@ from ybkit import (
     YBFilePropositionStore, YBTraceLog, YBBehaviorRegistry,
     YBAutonomousConvergence, YBCollaborativeConvergence, YBConvergenceScheduler,
     YBBehaviorSynthesizer, YBBehaviorStatus, YBSkillExecutor, YBContextFingerprint,
+    configure_utf8_output,
 )
 
 WORKSPACE = Path("workspace")
@@ -123,7 +124,7 @@ def build_executor(world: DeployWorld, registry: YBBehaviorRegistry,
     scheduler = YBConvergenceScheduler(
         YBAutonomousConvergence(synthesizer=syn, registry=registry),
         YBCollaborativeConvergence(sink) if collab else YBCollaborativeConvergence(_NullSink()),
-        store, max_attempts=3, synthesizer=syn,
+        store, max_attempts=5, synthesizer=syn, registry=registry,
     )
     return YBSkillExecutor(perception, execution, store, registry, scheduler, trace)
 
@@ -193,10 +194,14 @@ def main() -> None:
     world2 = DeployWorld()
     world2.env = "prod"
     ex2 = build_executor(world2, registry, store, trace)
-    for i in range(4):  # 足够走到协作收束：挂起→召回→驳回→人补正确命令
+    # 停滞计数下，"有新反馈"的轮次仍算自主探索；连续两轮无新假设才切协作。
+    # 因此需要 6 次运行：挂起 → 4 轮自主 → 第 6 次人补正确命令收束。
+    for i in range(6):
         label = ["首次·staging命令不适用→挂起",
                  "召回·LLM合成→长新分支被驳回",
                  "再召回·继续衰减",
+                 "停滞1·仍给自主机会",
+                 "无新假设·继续停滞",
                  "切协作·人补滚动发布命令→verified"][i]
         print(f"\n--- 第{i+1}次 · {label} ---")
         outcome, _f, _p = ex2.run_skill(skill)
@@ -218,4 +223,5 @@ def main() -> None:
 
 
 if __name__ == "__main__":
+    configure_utf8_output()
     main()

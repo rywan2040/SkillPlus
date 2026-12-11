@@ -1,6 +1,6 @@
 # SkillPlus — 行为模块 + 命题收敛框架
 
-Python 实现（源自 Objective-C 原型 YBSkillKit.m / YBSkillExecutor.m）。架构领域无关：换 Perception / ActionExecution / Synthesizer 三个实现即可迁移到运维自愈、调试 agent、RPA、工单等任何领域。
+Python 实现（`ybkit.py` 为唯一权威实现；Objective-C 文件已归档，仅保留出处）。架构领域无关：换 Perception / ActionExecution / Synthesizer 三个实现即可迁移到运维自愈、调试 agent、RPA、工单等任何领域。
 
 ## 两个模块
 
@@ -27,7 +27,7 @@ Python 实现（源自 Objective-C 原型 YBSkillKit.m / YBSkillExecutor.m）。
 
 编译本身由感知模块（LLM）承担：人给意图 + 提示，编译器起草第 0 代 skill 数据——这仍是"LLM 提供内容"，草稿必须过 loader 校验才进入流程。人退场后，仅在收束连续失败时经 `ClarificationSink` 补一个行为种子。
 
-**人不在场时正确性从哪来**：来自现实，不是人的认可。分工是——感知模块（Agent）负责 observe / execute / synthesize 候选种子（提供内容），行为模块负责 policy / verify / spawn / registry（提供形式与记忆），`verify()` 读的是感知模块从真实世界观测到的状态，是唯一裁判。`python demo_no_human.py` 关掉协作通道实证两种情况：LLM 候选里最终含正确答案 → 行为模块经现实验证内化 → 下次直接复用（`SP->SP->CV->CV->OK...`）；LLM 始终猜不出 → 全程挂起、verified 为 0，框架诚实失败而不假装成功。
+**人不在场时正确性从哪来**：来自现实，不是人的认可。分工是——感知模块（Agent）负责 observe / execute / synthesize 候选种子（提供内容），行为模块负责 policy / verify / spawn / registry（提供形式与记忆），`verify()` 读的是感知模块从真实世界观测到的状态，是唯一裁判。`python demo_no_human.py` 关掉协作通道实证两种情况：LLM 候选里最终含正确答案 → 行为模块经现实验证内化 → 下次直接复用（`SP -> SP -> SP -> CV -> OK -> OK...`）；LLM 始终猜不出 → 全程挂起、verified 为 0，框架诚实失败而不假装成功。
 
 ## 反馈通道：让"幻觉"成为有方向的猜想
 
@@ -37,13 +37,13 @@ Python 实现（源自 Objective-C 原型 YBSkillKit.m / YBSkillExecutor.m）。
 
 | 组件 | 作用 |
 |---|---|
-| `YBFeedbackItem` | 一条被现实驳回的假设：动作参数、判据、失败类型、驳回时观测 |
-| `YBFailureKind` | 区分 `execution_failed`（动作没跑起来）与 `verify_unsatisfied`（跑了但判据不满足） |
+| `YBFeedbackItem` | 一条被驳回的假设：动作参数、判据、失败类型、驳回时观测 |
+| `YBFailureKind` | 区分 `execution_failed`（动作没跑起来）、`verify_unsatisfied`（跑了但判据不满足）与 `seed_rejected`（种子被行为模块拒绝，压根没执行） |
 | `YBSynthesisFeedback` | 命题累积的实证反馈；`rejected_commands()` / `has_tried()` / `summary()` 供下一轮 synthesize 消费 |
 
 机制：
 
-- 每轮收束里，凡验证失败的假设都写入 `p.feedback`（按动作签名去重——同一个错误撞两次只算一条教训）；成功的假设不污染反馈。
+- 每轮收束里，凡验证失败的假设都写入 `p.feedback`（按动作签名去重——同一个错误撞两次只算一条教训）；被行为模块拒绝、没能编译成行为的种子同样记一条（`seed_rejected`，注明拒绝原因），成功的假设不污染反馈。
 - feedback **挂在命题上**，随 `propositions.ndjson` 持久化，下次同类场景召回命题时自动带回历史。
 - 下一轮 `synthesize(p, state, behavior, feedback)` 拿到它：消费了反馈的感知模块会跳过已驳回方向，逐个逼近；不消费的三参数旧实现行为不变（向后兼容，靠签名检测自动回退）。
 - 协作路径给人的问题也附上 `feedback.summary()`——人补种子时同样看得到"已试过什么、错在哪"。
@@ -70,36 +70,99 @@ Python 实现（源自 Objective-C 原型 YBSkillKit.m / YBSkillExecutor.m）。
 
 **子行为 = 一个 intent 下的多个分支变体**：同一个行为（如"登录 GitHub"）可以挂多个分支，每个分支绑定一个环境 `env_guard`（家庭 PC 用 Bitwarden 自动填充、公司 PC 用硬件密钥），或代表同一流程的一次改进。新环境到来时长出新分支，而不是覆盖已验证的分支——这就是 Agent + 行为模块的自我迭代。
 
+## 安装与测试
+
+克隆后即可运行（仓库为公开仓库）：
+
+```bash
+git clone https://github.com/rywan2040/SkillPlus.git
+cd SkillPlus
+python -m pip install -r requirements.txt       # 运行 MCP 服务
+python -m pip install -r requirements-dev.txt   # 开发与测试（包含 pytest）
+python -m pytest -q                             # 完整 pytest 套件
+```
+
+需要 Python 3.12（MCP 运行时在 3.12 上验证）。
+
+也保留了脚本式回归入口：
+
+```bash
+python test_defect_fixes.py
+python test_hardening.py
+python test_mcp_surface.py
+```
+
 ## 运行
 
 ```bash
-python main.py           # 通用演示（模拟世界，跨平台）
-python main_windows.py   # 真实 Windows（读进程表、真开浏览器）
-python main_http.py      # HTTP 场景（httpbin.org）
-python demo_feedback.py  # 反馈通道：盲猜卡住 vs 带反馈收敛
+python main.py              # 通用演示（模拟世界，跨平台）
+python demo_bootstrap.py    # 冷启动：Skill / 指导 / 两者都给
+python demo_no_human.py     # 人不在场：自主收敛与诚实失败
+python demo_feedback.py     # 反馈通道：盲猜卡住 vs 带反馈收敛
+python demo_deploy.py       # 真实话题（发布服务）+ 跨环境分支
+python test_defect_fixes.py # 三条正确性不变量回归
+python test_hardening.py    # 工程加固回归
+python test_mcp_surface.py  # MCP 工具面回归（需 pip install mcp）
+python main_windows.py      # 真实 Windows（读进程表、真开浏览器）
+python main_http.py         # HTTP 场景（httpbin.org，依赖外网）
 ```
 
-`main.py` 输出 5 次运行的生命周期：
+`main_windows.py` 会读取真实进程表并可能启动 Edge，但不会强杀浏览器；最后一轮通过一次性忽略已有进程来模拟“全新环境”。它仍会删除 `workspace/` 下的演示状态文件，不建议在有重要状态文件的目录中运行。
+
+入口脚本统一调用 `configure_utf8_output()`，Windows GBK 控制台不会因中文日志编码中断。`YBShellActionExecution` 默认按平台选择 `cmd /c` 或 `sh -c`，也可注入 `shell=[...]`。
+
+`main.py` 输出 6 次运行的生命周期：
 
 1. 无指挥：旧动作模板全失败 → 挂起为未闭合命题
 2. 相似召回：LLM 提候选种子 → spawn 成 provisional → 现实检验失败 → rejected
 3. 再召回：再次检验 → 置信度继续衰减
-4. 自主连续失败 ≥2 → 切协作：人补一个正确行为种子 → 检验通过 → verified 内化
-5. 世界重置、命题已收束 → verified 子行为直接接管，自主成功
+4. 自主仍然失败 → 停滞计数继续上升
+5. 切协作：人补一个正确行为种子 → 现实验证通过 → verified 内化（Converged）
+6. 世界重置、命题已收束 → verified 子行为的 policy 自己命中 → Succeeded（不问人、不用旧模板）
 
 `main.py` 末尾还跑 `demo_branching()`，演示**子行为分支迭代**：同一 intent"登录 GitHub"，家庭 PC（`env_profile=1`）长出 `bitwarden_autofill` 分支，公司 PC（`env_profile=2`）在原有行为上 `grow` 出 `hardware_key` 分支；再次回家庭 PC 时 `policy()` 按 env_guard 直接选中已验证分支（confidence 0.88），不重新 synthesize、不问人。
+
+## 作为 MCP 工具给 Agent 用
+
+`mcp_server.py` 把行为模块暴露成 4 个 MCP 工具，Agent 直接当"感知模块"：框架跑到"该提种子"或"该问人"那一点就停下，把请求交回 Agent，Agent 回答后继续跑完。
+
+```bash
+python mcp_server.py --adapter mcp_adapter_demo.py --workspace workspace/mcp
+```
+
+| 工具 | 作用 |
+|---|---|
+| `yb_validate_skill` | 校验一份 skill JSON 能否过 `YBSkillLoader` |
+| `yb_run` | 执行 skill；返回 `status` = `done` / `need_seed` / `error` |
+| `yb_propose_seed` | 提交候选种子并继续这一轮 |
+| `yb_inspect` | 查看命题、已内化的行为分支、最近的执行轨迹 |
+
+**这里没有"标记成功"的工具**：outcome 只由 `verify()` 读现实判定，`status=done` 里的 `outcome` 由框架给出。
+
+- `status=need_seed` 时返回 `channel`（`autonomous` / `collaborative`）、命题快照、观测状态和 `seed_contract`；Agent 用 `yb_propose_seed` 回答，没用上的种子会留到下一轮（`unused_seeds`）。
+- 种子必须同时带动作参数（`action_params`，或 `command` / `answer`）和 `verify_expr`。类型不对、表达式语法错、`status` 自称 `verified`/`rejected` 都会在工具边界被拒，不会写进注册表；被行为模块拒绝的种子记一条 `seed_rejected` 反馈。
+- **安全边界就是 adapter**：skill 和种子里的动作参数都由 Agent 提供，adapter 决定它们到底会不会真的执行。换成 shell adapter 之前，先想清楚谁在写种子。
+- 每个 workspace 落盘 `propositions.ndjson` / `behaviors.ndjson` / `trace.ndjson` / `runs.json`（run 句柄与排队种子）。四者的写入保证并不相同：
+  - `propositions.ndjson` / `behaviors.ndjson`：线程锁 + 进程文件锁串行化，`os.replace` 原子替换，且每次变更前先重载磁盘。
+  - `runs.json`：`_save_runs()` 用进程文件锁包住原子替换，但**不重载再写**——两个进程共用一个 workspace 时是后写者覆盖先写者（与 `YBBehaviorRegistry` 的约束一致）。
+  - `trace.ndjson`：`YBTraceLog.append` 是纯追加写，既没有锁也没有原子替换；进程内由工具的 `_LOCK` 串行，跨进程会交错。
+  - 锁只保证不写花、不交错，不保证内容合并。所以一个 workspace 只应由一个服务进程拥有。
+- 带 `run_id` 续跑必须传同一份 skill，换 skill 要换 `run_id`——否则排队的种子会被套到新 skill 上。
 
 ## 架构
 
 | 组件 | 职责 |
 |---|---|
 | `YBSkillState` | 键值状态，感知写入，条件读取 |
-| `YBCondition` | 表达式求值：`== / != / >= / <= / > / <`，支持 `&&` `||` |
+| `YBCondition` | 表达式求值：`== / != / >= / <= / > / <`，支持 `&&` `||`；构造期校验语法，缺失键进 `unknown_keys` / `missing_keys()`，`strict=True` 直接抛错 |
 | `YBPerception` | 协议：怎么读世界 |
 | `YBActionExecution` | 协议：怎么执行动作 |
+| `YBProcessPerception` | 平台感知进程表（POSIX `ps` / Windows `tasklist`）；探测失败返回错误，不再当成"没在运行" |
+| `YBScreenshotPerception` | 截图 → recognizer；`capture` 是必填参数，旧的单参数写法在构造期直接抛 `TypeError`（原先是把空字节喂给识别器） |
+| `YBMouseActionExecution` | 必须注入 `click(x, y, double)`；未注入时返回失败，而不是打印一行假装点过 |
 | `YBClarificationSink` | 协议：向人/外部请求一个**行为种子** |
 | `YBBehaviorSynthesizer` | 协议：感知模块（LLM）提出候选种子（dict 列表）；可选 `feedback` 参数接收实证反馈 |
-| `YBFeedbackItem` | 一条被现实驳回的假设：动作 + 判据 + 失败类型 + 观测 |
+| `YBFeedbackItem` | 一条被驳回的假设：动作 + 判据 + 失败类型 + 观测 |
 | `YBSynthesisFeedback` | 命题累积的实证反馈，`rejected_commands()` / `summary()` 供下一轮 synthesize 消费；随命题持久化 |
 | `YBBehavior` | 行为基类：policy + verify + spawn（元规则） |
 | `YBSkillBehavior` | 初始行为，消费 `YBSkill` 数据 |
@@ -108,8 +171,8 @@ python demo_feedback.py  # 反馈通道：盲猜卡住 vs 带反馈收敛
 | `YBBehaviorRegistry` | 行为池，按状态分层；`provisional_for_fingerprint` 是召回通道，verified 才当高置信候选 |
 | `YBContextFingerprint` | 场景指纹：目标(40%) + 状态(40%) + 已试动作 Jaccard(20%) |
 | `YBOpenProposition` | 未闭合命题：失败后挂起，带指纹、置信度和累积的 `feedback` 实证反馈 |
-| `YBFilePropositionStore` | ndjson 命题存储，召回阈值 = 相似度 × 置信度 ≥ 0.50；查询无副作用，召回显式 |
-| `YBConvergenceScheduler` | 收束调度：自主 2 次 → 强制切协作 → 撞墙标 Abandoned |
+| `YBFilePropositionStore` | ndjson 命题存储：相似度 ≥ 0.50 才召回，置信度只排序；线程锁 + 进程文件锁 + 原子替换，跨实例自动重载 |
+| `YBConvergenceScheduler` | 收束调度：连续两轮停滞 → 切协作；`max_attempts` 到顶标 Abandoned |
 | `YBSkillExecutor` | 编排器：感知 → 召回 → 收束 → policy 候选 → 执行 → 轮询 verify → 穷尽挂起 |
 
 ## 子行为生命周期
@@ -121,6 +184,31 @@ python demo_feedback.py  # 反馈通道：盲猜卡住 vs 带反馈收敛
 | `rejected` | 验证失败，已衰减，等相似场景召回重试 | 0.25 | `registry.reject()` |
 
 判据写死一条：**合成那一刻不算正确，只有现实执行过 `verify()` 通过才算。** 所以 `synthesize()` 返回种子、`spawn()` 只能产出 provisional，两者都不是"成功"。
+
+### 正确性不变量（三条，含已修复的缺陷）
+
+1. **分支级验证**：`verify_branch()` 只认本次实际执行那个分支的判据，`_poll_verify(..., branch=...)` 传入执行分支；兄弟分支的判据成立不能把一个没通过自己判据的分支救成 verified。兜底 `verify()` 也先按 `env_guard` 过滤，杜绝跨环境误判。
+2. **精确晋升**：收束成功后 `register()` 只 promote `passed_branch` 一个分支，绝不再 `_promote_all()`——一个 verified 行为下的 `rejected` 兄弟分支会保持 rejected，等下次召回重试。
+3. **命题收敛而非堆积**：召回只按场景相似度判定，置信度仅用于排序（衰减不再让命题"失联"）；失败 `suspend` 用 `find_or_create_open()` 合并进相似命题，feedback/attempts 在同一命题上累积，命题库不无限增长，`max_attempts` 到顶时 `mark_abandoned()` 真正可达。
+
+策略切换用**停滞计数**而非总尝试次数：本轮产生了新假设（feedback 增长）就继续自主探索，连续两轮没有新假设才切协作。这避免"基于新反馈的探索"被误判成撞墙——否则人不在场时会提前切断 LLM 的逐步逼近。
+
+`python test_defect_fixes.py` 是针对这三条不变量的回归测试（12 项）。
+
+### 工程加固（本轮一并修复）
+
+| 注意点 | 修复 |
+|---|---|
+| 条件求值静默失败 | 畸形表达式构造期抛 `YBConditionError`；缺失键不再让 `env != 'prod'` 静默失真，`unknown_keys` / `missing_keys()` 可诊断，`strict=True` 可硬性拒绝；类型错位写入 `diagnostics` |
+| 环境守卫硬编码领域键 | `_guard_from_state()` 只排除调用方声明的 goal-outcome 键（来自 verify 表达式）和布尔值，不再出现 `browser_running` / `registration_succeeded` 等领域名；新分支守卫缺键时打印 `[Guard warning]` |
+| 命题存储并发与半写入 | 线程 RLock + 进程文件锁序列化写入，`os.replace` 原子提交，每次变更先重载磁盘；两个 store 实例指向同一文件不会互相覆盖 feedback |
+| Shell 执行不可移植 | `YBShellActionExecution` 默认按平台选 `cmd /c` / `sh -c`，支持注入 `shell=[...]` 做测试或替换执行器 |
+| 协作种子复制行为 | 人补种子时，若同一 intent 已有 verified 行为但没有可用分支，改为在该行为上 `grow_branch()`，不再注册第二个同 intent 行为；被 rejected 的兄弟分支保持 rejected |
+| Windows GBK 控制台中断 | `configure_utf8_output()` 统一重配 stdout/stderr，所有入口脚本已调用 |
+| CI 串行 demo 超时风险 | GitHub Actions 拆成独立步骤，设置 job/step `timeout-minutes`，只跑离线 demo + 回归测试（含 `test_mcp_surface.py`，需先 `pip install mcp`），不依赖真实浏览器/外网 |
+| Objective-C 原型脱节 | `main.m` / `YBSkillKit.m` / `YBSkillExecutor.m` 顶部标注 ARCHIVED PROTOTYPE；`ybkit.py` 是唯一权威实现 |
+
+`python test_hardening.py` 覆盖上述加固点（26 项）。
 
 ## YBSkill 是什么
 
@@ -158,11 +246,21 @@ python demo_feedback.py  # 反馈通道：盲猜卡住 vs 带反馈收敛
 | 文件 | 说明 |
 |---|---|
 | `ybkit.py` | 核心库（状态、条件、行为模块、感知/执行协议、指纹、命题、收束、加载器、编排器） |
-| `main.py` | 5 次运行演示入口（模拟世界） |
+| `main.py` | 6 次运行演示入口（模拟世界） |
 | `main_windows.py` | 真实 Windows 演示 |
 | `main_http.py` | HTTP 场景演示 |
+| `mcp_server.py` | MCP 工具面：4 个工具，把行为模块交给 Agent 驱动 |
+| `mcp_adapter_demo.py` | MCP 演示用 adapter（模拟世界，模块级状态跨 run 保持） |
 | `demo_deploy.py` | 真实话题（发布服务）完整流程 + 跨环境分支迭代 |
 | `demo_bootstrap.py` | 冷启动：人在场三种方式归一演示 |
 | `demo_no_human.py` | 人不在场：Agent + 行为模块靠现实验证自主收敛（及诚实失败） |
+| `demo_feedback.py` | 反馈通道：盲猜卡住 vs 带反馈螺旋收敛 |
+| `test_defect_fixes.py` | 三条正确性不变量的回归测试（12 项） |
+| `test_hardening.py` | 工程加固回归测试（26 项） |
+| `test_mcp_surface.py` | MCP 工具面回归测试（52 项，需 `pip install mcp`） |
+| `test_regressions.py` | 本轮审查缺陷的回归测试（多动作验证、Abandoned、Loader、子 Skill、幂等性、Windows/HTTP 安全） |
+| `requirements.txt` / `requirements-dev.txt` | MCP 运行依赖 / 测试依赖 |
+| `main.m` / `YBSkillKit.m` / `YBSkillExecutor.m` | 已归档的 Objective-C 原型，仅保留出处；不再维护 |
 | `deploy_service.json` | 发布服务 skill 配置示例 |
 | `open_browser.json` | 技能配置示例 |
+| `workspace/` | 运行产物：`propositions.ndjson`（命题）、`behaviors.ndjson`（行为池）、`trace.ndjson`（轨迹，无锁）、`runs.json`（MCP run 句柄与排队种子），前两者与 `runs.json` 各带一个 `.lock` |

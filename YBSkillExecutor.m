@@ -1,4 +1,6 @@
 //  YBSkillExecutor.m
+//  ARCHIVED PROTOTYPE — not maintained. ybkit.py is the authoritative implementation;
+//  this file is kept only for provenance of the original Objective-C sketch.
 //  骨架不动：前置条件 → 执行 → 轮询后置断言 → 同维度降级链
 //  三处关键改动（对应本对话）：
 //   1. 降级穷尽 ≠ 终态，而是 registerOpenProposition 后正常挂起退出
