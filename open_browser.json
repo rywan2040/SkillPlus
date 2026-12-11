@@ -1,0 +1,26 @@
+{
+  "name": "open_browser",
+  "goal": "打开浏览器",
+  "actions": [
+    {
+      "name": "double_click_icon",
+      "kind": "mouse",
+      "params": {"x": 120, "y": 80, "click": "double"},
+      "pre": "chrome_icon_confidence > 0.3",
+      "post": "browser_running == true",
+      "timeout": 0.8,
+      "poll_interval": 0.2
+    },
+    {
+      "name": "shell_open_default",
+      "kind": "shell",
+      "params": {"command": "open -a Safari"},
+      "pre": "browser_running == false",
+      "post": "browser_running == true",
+      "timeout": 0.8,
+      "poll_interval": 0.2
+    }
+  ],
+  "fallback_order": ["double_click_icon", "shell_open_default"],
+  "sub_skills": []
+}

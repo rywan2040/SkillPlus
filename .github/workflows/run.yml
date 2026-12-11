@@ -1,0 +1,25 @@
+name: Run Demo
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  demo:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run 5-run lifecycle demo
+        run: python main.py
+
+      - name: Show proposition index
+        run: cat workspace/propositions.ndjson
+
+      - name: Show execution trace
+        run: cat workspace/trace.ndjson
