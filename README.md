@@ -100,6 +100,7 @@ python demo_bootstrap.py    # 冷启动：Skill / 指导 / 两者都给
 python demo_no_human.py     # 人不在场：自主收敛与诚实失败
 python demo_feedback.py     # 反馈通道：盲猜卡住 vs 带反馈收敛
 python demo_deploy.py       # 真实话题（发布服务）+ 跨环境分支
+python demo_skill_adapter.py # 真实 SKILL.md 适配：GitHub Actions 状态检查
 python test_defect_fixes.py # 三条正确性不变量回归
 python test_hardening.py    # 工程加固回归
 python test_mcp_surface.py  # MCP 工具面回归（需 pip install mcp）
@@ -210,6 +211,39 @@ python mcp_server.py --adapter mcp_adapter_demo.py --workspace workspace/mcp
 
 `python test_hardening.py` 覆盖上述加固点（26 项）。
 
+## 真实 Skill 适配案例：GitHub Actions 状态检查
+
+`market_skills/github/` 收录了 Hermes GitHub Skill（MIT）的相关说明。`demo_skill_adapter.py` 演示完整链路：
+
+```text
+SKILL.md → Agent/SkillMdGuidanceCompiler → YBSkill
+        → 行为模块执行 → 现实失败 → Agent 提出候选种子
+        → 行为模块 verify → verified → 下次直接复用
+```
+
+默认使用可控假 `gh`，无需网络：
+
+```bash
+python demo_skill_adapter.py
+```
+
+连接真实 GitHub（需要已登录 `gh`）：
+
+```bash
+python demo_skill_adapter.py --live --repo OWNER/REPO
+```
+
+这个案例里，初始编译稿只写了 `gh run list --limit 1`，没有固定 `--repo` 也没有 JSON 输出，行为模块无法验证；Agent 根据现实错误补上 `--repo` 和 `--json`，行为模块验证通过后内化。第三轮不再需要 Agent 提种子，直接由 `verified` 行为指挥。
+
+关键文件：
+
+- `skillmd_compiler.py`：SKILL.md 与 YBSkill 之间的 Agent 编译桥
+- `adapters/github_actions.py`：只读 `gh run list` 的感知/执行适配器
+- `market_skills/github/`：真实来源 Skill 的适配副本
+- `skills/github_actions_status.json`：编译后的第 0 代 YBSkill
+- `demo_skill_adapter.py`：端到端协作演示
+- `test_skill_adapter.py`：编译器、适配器和收敛流程回归测试
+
 ## YBSkill 是什么
 
 `YBSkill` 是**纯数据**（一份 JSON 配置）：
@@ -259,6 +293,12 @@ python mcp_server.py --adapter mcp_adapter_demo.py --workspace workspace/mcp
 | `test_hardening.py` | 工程加固回归测试（26 项） |
 | `test_mcp_surface.py` | MCP 工具面回归测试（52 项，需 `pip install mcp`） |
 | `test_regressions.py` | 本轮审查缺陷的回归测试（多动作验证、Abandoned、Loader、子 Skill、幂等性、Windows/HTTP 安全） |
+| `test_skill_adapter.py` | 真实 SKILL.md 适配、GitHub Actions Adapter 与端到端收敛测试 |
+| `skillmd_compiler.py` | SKILL.md → YBSkill 的 Agent 编译桥 |
+| `adapters/github_actions.py` | GitHub Actions 只读感知/执行适配器 |
+| `demo_skill_adapter.py` | 市场 Skill 适配与 Agent/行为模块协作演示 |
+| `market_skills/github/` | Hermes GitHub Skill（MIT）的适配副本与 CI 排障参考 |
+| `skills/github_actions_status.json` | GitHub Actions 检查任务的第 0 代 YBSkill |
 | `requirements.txt` / `requirements-dev.txt` | MCP 运行依赖 / 测试依赖 |
 | `main.m` / `YBSkillKit.m` / `YBSkillExecutor.m` | 已归档的 Objective-C 原型，仅保留出处；不再维护 |
 | `deploy_service.json` | 发布服务 skill 配置示例 |

@@ -55,6 +55,10 @@ jobs:
           python demo_bootstrap.py > bootstrap.log
           python demo_deploy.py > deploy.log
 
+      - name: Market Skill adapter demo
+        timeout-minutes: 2
+        run: python demo_skill_adapter.py > skill_adapter.log
+
       - name: Fresh clone smoke test
         timeout-minutes: 3
         run: |
@@ -63,7 +67,8 @@ jobs:
           cd "$RUNNER_TEMP/skillplus-clone"
           python -m compileall -q .
           python main.py > clone-main.log
-          python -m pytest -q test_regressions.py
+          python demo_skill_adapter.py > clone-skill-adapter.log
+          python -m pytest -q test_regressions.py test_skill_adapter.py
 
       - name: Show proposition index
         run: cat workspace/propositions.ndjson

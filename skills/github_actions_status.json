@@ -1,0 +1,19 @@
+{
+  "name": "github_actions_status",
+  "goal": "检查指定仓库最新 GitHub Actions 运行并确认成功",
+  "actions": [
+    {
+      "name": "list_latest_run",
+      "kind": "shell",
+      "params": {
+        "command": "gh run list --limit 1"
+      },
+      "pre": "true",
+      "post": "report_generated == true && run_found == true && run_conclusion == 'success'",
+      "timeout": 5.0,
+      "poll_interval": 0.2
+    }
+  ],
+  "fallback_order": ["list_latest_run"],
+  "sub_skills": []
+}
