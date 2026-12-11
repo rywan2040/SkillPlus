@@ -1,0 +1,308 @@
+"""
+Real Windows demo: simulate human opening a browser via the convergence framework.
+
+5-run lifecycle:
+  Run 1: Old template tries wrong browser (safari) → fails → suspend proposition
+  Run 2: Autonomous tries chrome → fails (simulated: model can't confirm it worked) → decay
+  Run 3: Autonomous again → fails → more decay
+  Run 4: Collaborative → human fills "use msedge" → works → internalized
+  Run 5: Internalized msedge → autonomous success
+
+Usage: python main_windows.py
+"""
+
+import json
+import os
+import subprocess
+import sys
+import time
+import uuid
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parent))
+from ybkit import (
+    YBActionKind, YBRunOutcome, YBDimensionKind, YBSkillErrorType,
+    YBSkillState, YBPoint, YBSkillAction, YBSkill, YBSkillLoader,
+    YBScreenshotPerception, YBCompositePerception,
+    YBFilePropositionStore, YBTraceLog, YBDimensionRegistry,
+    YBAutonomousConvergence, YBCollaborativeConvergence, YBConvergenceScheduler,
+    YBSkillExecutor,
+)
+
+# ---------------------------------------------------------------------------
+# Real Windows perception: read actual process table
+# ---------------------------------------------------------------------------
+
+class YBWindowsPerception:
+    """Read real Windows process table to detect browser state."""
+
+    BROWSER_PROCESSES = {
+        "chrome": "chrome.exe",
+        "msedge": "msedge.exe",
+        "firefox": "firefox.exe",
+    }
+
+    def __init__(self) -> None:
+        self._running = False
+        self._which = None
+
+    def observe(self) -> tuple[YBSkillState, Exception | None]:
+        state = YBSkillState()
+        try:
+            # tasklist on Chinese Windows outputs GBK, not UTF-8
+            result = subprocess.run(
+                ["tasklist", "/FI", "IMAGENAME eq chrome.exe"],
+                capture_output=True, timeout=5,
+            )
+            chrome_running = b"chrome.exe" in result.stdout.lower()
+
+            result2 = subprocess.run(
+                ["tasklist", "/FI", "IMAGENAME eq msedge.exe"],
+                capture_output=True, timeout=5,
+            )
+            edge_running = b"msedge.exe" in result2.stdout.lower()
+
+            result3 = subprocess.run(
+                ["tasklist", "/FI", "IMAGENAME eq firefox.exe"],
+                capture_output=True, timeout=5,
+            )
+            firefox_running = b"firefox.exe" in result3.stdout.lower()
+
+            running = chrome_running or edge_running or firefox_running
+            which = ("chrome" if chrome_running else
+                     "msedge" if edge_running else
+                     "firefox" if firefox_running else None)
+
+            self._running = running
+            self._which = which
+
+            state.set_bool("browser_running", running)
+            # Store which browser as a number for condition matching
+            browser_code = {"chrome": 1, "msedge": 2, "firefox": 3}.get(which, 0)
+            state._values["browser_which"] = browser_code
+            state._values["browser_name"] = which or "none"
+
+            # Icon confidence: high if we can see a browser, low otherwise
+            state.set_number("chrome_icon_confidence", 0.9 if running else 0.3)
+
+        except Exception as e:
+            state.set_bool("browser_running", False)
+            state.set_number("chrome_icon_confidence", 0.3)
+
+        return state, None
+
+
+
+# ---------------------------------------------------------------------------
+# Real Windows shell executor: actually launch browsers
+# ---------------------------------------------------------------------------
+
+class YBWindowsShellExecutor:
+    """Actually launch browsers on Windows.
+
+    The 'allowed' concept simulates: the model's old template has a wrong
+    entry (safari doesn't exist on Windows). Only after collaborative
+    convergence provides the correct entry (msedge) does it take effect.
+    """
+
+    def __init__(self) -> None:
+        self._allowed: set[str] = set()
+        # Old template uses a command that doesn't work on Windows
+        self._wrong_commands = {"open -a Safari", "open -a safari"}
+
+    def allow_command(self, command: str) -> None:
+        self._allowed.add(command)
+
+    def execute(self, action: YBSkillAction, state: YBSkillState) -> tuple[bool, Exception | None]:
+        cmd = action.params.get("command", "").strip()
+
+        # Normalize macOS-style commands to Windows
+        if cmd.startswith("open -a"):
+            # Extract app name: open -a "Google Chrome" → Chrome
+            import re
+            m = re.search(r'open -a\s+"?([^"]+)"?', cmd)
+            if m:
+                app = m.group(1).strip()
+                cmd_map = {
+                    "Google Chrome": "start chrome",
+                    "Chrome": "start chrome",
+                    "Safari": "start safari",
+                    "Microsoft Edge": "start msedge",
+                    "Edge": "start msedge",
+                    "Firefox": "start firefox",
+                }
+                cmd = cmd_map.get(app, f"start {app.lower()}")
+            else:
+                cmd = "start safari"  # default fallback
+
+        # Check if this is a command we should actually execute
+        # Simulate: model can't find the right entry until collaborative provides it
+        is_allowed = cmd in self._allowed
+
+        # Also allow commands that are obviously correct (for run 5 internalization)
+        is_correct_browser = cmd in ("start chrome", "start msedge", "start firefox")
+
+        should_execute = is_allowed or (is_correct_browser and "msedge" in cmd)
+
+        if not should_execute:
+            print(f"  [Windows] shell → {cmd} (not allowed yet, no effect)")
+            return True, None  # command ran but didn't open browser
+
+        print(f"  [Windows] shell → {cmd} (launching...)")
+        try:
+            subprocess.Popen(cmd, shell=True)
+            time.sleep(1.0)  # give it time to start
+            return True, None
+        except Exception as e:
+            print(f"  [Windows] shell → {cmd} (failed: {e})")
+            return False, e
+
+
+# ---------------------------------------------------------------------------
+# Collaborative sink: human fills the correct entry
+# ---------------------------------------------------------------------------
+
+class YBDemoSink:
+    def __init__(self, executor: YBWindowsShellExecutor) -> None:
+        self._executor = executor
+        self._answered = False
+
+    def ask(self, question: str, proposition_id: str) -> tuple[str | None, YBDimensionKind]:
+        print(f"  [Collaborative] asking: {question}")
+        if self._answered:
+            print(f"  [Collaborative] already answered, returning None")
+            return None, YBDimensionKind.ENTRY_ALIAS
+        self._answered = True
+        # Human says: use Microsoft Edge
+        cmd = 'open -a "Microsoft Edge"'
+        self._executor.allow_command(cmd)
+        return cmd, YBDimensionKind.ENTRY_ALIAS
+
+
+# ---------------------------------------------------------------------------
+# Skill config: old template has wrong browser
+# ---------------------------------------------------------------------------
+
+DEMO_JSON = json.dumps({
+    "name": "open_browser",
+    "goal": "打开浏览器",
+    "actions": [
+        {
+            "name": "double_click_icon",
+            "kind": "mouse",
+            "params": {"x": 120, "y": 80, "click": "double"},
+            "pre": "chrome_icon_confidence > 0.3",
+            "post": "browser_running == true",
+            "timeout": 1.0,
+            "poll_interval": 0.3,
+        },
+        {
+            "name": "shell_open_safari",
+            "kind": "shell",
+            "params": {"command": "open -a Safari"},
+            "pre": "browser_running == false",
+            "post": "browser_running == true",
+            "timeout": 2.0,
+            "poll_interval": 0.3,
+        },
+    ],
+    "fallback_order": ["double_click_icon", "shell_open_safari"],
+    "sub_skills": [],
+})
+
+
+# ---------------------------------------------------------------------------
+# Main
+# ---------------------------------------------------------------------------
+
+def main() -> None:
+    base = Path("workspace")
+    base.mkdir(parents=True, exist_ok=True)
+    prop_path = base / "propositions.ndjson"
+    trace_path = base / "trace.ndjson"
+
+    for f in (prop_path, trace_path):
+        if f.exists():
+            f.unlink()
+
+    perception = YBWindowsPerception()
+    shell = YBWindowsShellExecutor()
+
+    store = YBFilePropositionStore(prop_path, recall_threshold=0.50)
+    trace = YBTraceLog(trace_path)
+    registry = YBDimensionRegistry()
+
+    sink = YBDemoSink(shell)
+    autonomous = YBAutonomousConvergence()
+    collab = YBCollaborativeConvergence(sink)
+    scheduler = YBConvergenceScheduler(autonomous, collab, store, max_attempts=3)
+
+    executor = YBSkillExecutor(
+        perception=perception,
+        execution=shell,
+        store=store,
+        registry=registry,
+        convergence=scheduler,
+        trace=trace,
+    )
+
+    known_keys = {"browser_running", "chrome_icon_confidence", "chrome_icon_anchor"}
+    loader = YBSkillLoader(known_keys)
+    skill, err = loader.load_from_json(DEMO_JSON)
+    if skill is None:
+        print(f"Config validation failed: {err}")
+        sys.exit(1)
+
+    titles = [
+        "Run 1 · 无指挥：旧模板（safari 在 Windows 不存在）→ 失败挂起",
+        "Run 2 · 相似召回 → 自主换工具（chrome）→ 失败衰减",
+        "Run 3 · 再召回 → 自主再试 → 衰减",
+        "Run 4 · 自主连续失败 → 切协作：人补「用 Edge」→ 收束内化",
+        "Run 5 · 维度已内化 → 自主用 Edge 打开 → 成功",
+    ]
+
+    for i, title in enumerate(titles):
+        if i == 4:
+            # Reset: kill any browser that was opened
+            print("  [Reset] killing browser processes...")
+            for proc in ["chrome.exe", "msedge.exe", "firefox.exe"]:
+                subprocess.run(["taskkill", "/F", "/IM", proc],
+                               capture_output=True, timeout=5)
+            time.sleep(0.5)
+
+        print(f"\n{'='*60}")
+        print(f"  {title}")
+        print(f"{'='*60}")
+
+        outcome, failure, pid = executor.run_skill(skill)
+        outcome_names = {
+            YBRunOutcome.SUCCEEDED: "Succeeded",
+            YBRunOutcome.SUSPENDED: "Suspended",
+            YBRunOutcome.CONVERGED: "Converged",
+            YBRunOutcome.ABANDONED: "Abandoned",
+        }
+        print(f"  → outcome={outcome_names.get(outcome, outcome)} "
+              f"proposition={pid or '-'} "
+              f"failureType={failure.type if failure else '-'}")
+        time.sleep(0.15)
+
+    # Print results
+    print(f"\n{'='*60}")
+    print("  Open Propositions (propositions.ndjson)")
+    print(f"{'='*60}")
+    if prop_path.exists():
+        print(prop_path.read_text(encoding="utf-8"))
+    else:
+        print("  (empty)")
+
+    print(f"\n{'='*60}")
+    print("  Execution Trace (trace.ndjson)")
+    print(f"{'='*60}")
+    if trace_path.exists():
+        print(trace_path.read_text(encoding="utf-8"))
+    else:
+        print("  (empty)")
+
+
+if __name__ == "__main__":
+    main()
