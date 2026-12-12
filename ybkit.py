@@ -349,22 +349,17 @@ def _split_logic(text: str, sep: str) -> list[str]:
 
 
 def _decode_string_literal(lit: str) -> str:
-    if lit.startswith('"'):
-        try:
-            return json.loads(lit)
-        except json.JSONDecodeError:
-            return lit[1:-1]
-    body = lit[1:-1]
-    out: list[str] = []
-    i = 0
-    while i < len(body):
-        if body[i] == "\\" and i + 1 < len(body):
-            out.append(body[i + 1])
-            i += 2
-        else:
-            out.append(body[i])
-            i += 1
-    return "".join(out)
+    """Decode a string literal with consistent escape semantics.
+
+    Both single- and double-quoted literals use the same escape rules
+    (\\n → newline, \\t → tab, \\\\ → backslash, \\" → quote).  ast.literal_eval
+    handles both quote types natively, so 'a\\nb' and "a\\nb" decode identically.
+    """
+    try:
+        import ast
+        return ast.literal_eval(lit)
+    except (ValueError, SyntaxError):
+        return lit[1:-1]
 
 
 class YBCondition:
@@ -436,23 +431,28 @@ class YBCondition:
         self._last_type_mismatches = set()
         if not self._or_groups:
             return self._expr != "false"
+        any_satisfiable = False
         for group in self._or_groups:
             all_ok = True
             for atom in group:
                 passed, diag = self._eval_atom(atom, state)
                 if "missing" in diag:
                     self._last_unknown_keys.add(diag["missing"])
-                    if strict:
-                        raise KeyError(
-                            f"condition {self._expr!r} references missing state key {diag['missing']!r}"
-                        )
                 if "type_mismatch" in diag:
                     self._last_type_mismatches.add(diag["type_mismatch"])
                 if not passed:
                     all_ok = False
                     break
             if all_ok:
-                return True
+                any_satisfiable = True
+                break
+        if any_satisfiable:
+            return True
+        if strict and self._last_unknown_keys:
+            raise KeyError(
+                f"condition {self._expr!r} references missing state key "
+                f"{next(iter(self._last_unknown_keys))!r}"
+            )
         return False
 
     def _eval_atom(self, raw: str, state: YBSkillState) -> tuple[bool, dict[str, str]]:
@@ -1791,12 +1791,17 @@ class YBBehaviorRegistry:
         sig = (behavior.intent, behavior.source_path)
         for b in self._behaviors:
             if (b.intent, b.source_path) == sig:
-                b.status = YBBehaviorStatus.REJECTED
+                # Decay only non-verified branches; verified siblings survive.
                 for br in getattr(b, "branches", []):
-                    br.status = YBBehaviorStatus.REJECTED
+                    if br.status != YBBehaviorStatus.VERIFIED:
+                        br.status = YBBehaviorStatus.REJECTED
+                if not any(br.status == YBBehaviorStatus.VERIFIED
+                           for br in getattr(b, "branches", [])):
+                    b.status = YBBehaviorStatus.REJECTED
                 self._log(b, "rejected (decayed, waits for recall)")
                 self._persist()
                 return
+        # Unregistered behavior: reject all branches.
         behavior.status = YBBehaviorStatus.REJECTED
         for br in getattr(behavior, "branches", []):
             br.status = YBBehaviorStatus.REJECTED
@@ -1878,9 +1883,6 @@ def _poll_verify(perception: YBPerception, behavior: YBBehavior,
 
 class YBConvergenceStrategy(ABC):
     @abstractmethod
-    def can_handle(self, p: YBOpenProposition) -> bool: ...
-
-    @abstractmethod
     def attempt_converge(
         self, p: YBOpenProposition, execution: YBActionExecution,
         perception: YBPerception, behavior: YBBehavior,
@@ -1899,9 +1901,6 @@ class YBAutonomousConvergence(YBConvergenceStrategy):
                  registry: "YBBehaviorRegistry | None" = None) -> None:
         self._synthesizer = synthesizer
         self._registry = registry
-
-    def can_handle(self, p: YBOpenProposition) -> bool:
-        return p.convergence_attempts < 2
 
     def attempt_converge(self, p, execution, perception, behavior, synthesizer=None):
         syn = synthesizer or self._synthesizer
@@ -2416,7 +2415,12 @@ class YBSkillExecutor:
         if sub is None:
             self._sub_skill_at(i + 1, ctx)
             return
-        outcome, failure, proposition_id = self.run_skill(sub)
+        # Save parent's state so sub-skill observe doesn't clobber it.
+        saved_state = self._current_state
+        try:
+            outcome, failure, proposition_id = self.run_skill(sub)
+        finally:
+            self._current_state = saved_state
         if outcome not in (YBRunOutcome.SUCCEEDED, YBRunOutcome.CONVERGED):
             ctx.outcome = outcome or YBRunOutcome.SUSPENDED
             ctx.failure = failure
