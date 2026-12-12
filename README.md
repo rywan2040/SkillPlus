@@ -257,6 +257,11 @@ python skillplus_convert.py path/to/SKILL.md --out converted/my_skill
 # Skill 目录：把 references/*.md 一起交给 Agent
 python skillplus_convert.py path/to/skill-dir --include-references --out converted/my_skill
 
+# 复杂 Skill：把 bundled scripts 也交给 Agent（单文件 50KB，总计 200KB 上限）
+python skillplus_convert.py path/to/skill-dir \
+  --include-references --include-scripts \
+  --out converted/my_skill
+
 # Agent 不知道目标资源时，用显式占位符；转换时替换
 python skillplus_convert.py path/to/SKILL.md \
   --out converted/my_skill \
@@ -288,12 +293,25 @@ python run_skill_bundle.py converted/my_skill --execute --allow-execution
 通用 Adapter 的安全边界：
 
 - `observe_command` 是固定 argv，必须输出 JSON；
+- `observe_allow_nonzero` / `execution_allow_nonzero` 可显式允许“非零退出码但已产生分析结果”的命令，观察端仍必须输出 JSON；
 - 动作命令必须命中 `allowed_prefixes` 白名单；
 - 配置了 `resource_flag/resource_value` 时，动作必须固定到同一资源；
 - 从不使用 shell，`--execute` 还需要额外的 `--allow-execution`；
 - 不是所有 Skill 都能安全映射成 CLI/JSON Adapter；此时 Agent 返回 `adapter: null` 并说明原因，转换器不会伪造可执行能力。
 
 默认 Drafter 使用非交互 Hermes CLI。MSIX 安装若受 WindowsApps 的 `CreateProcess`/DLL ACL 限制，会在当前 Hermes profile 的 `cache/scratch/` 下一次性暂存 Python、依赖和最小 UTF-8 bootstrap；普通安装直接使用 `hermes`。也可用 `--drafter-command "your-agent --mode json"` 指定其他 Agent，提示词通过 stdin 传入。
+
+### 复杂 Skill 实测：Playwright Browser Automation
+
+来源：[magnus919/agent-skills/playwright](https://github.com/magnus919/agent-skills/tree/40d68483ff04e9f34487df1f06927aa717593cda/playwright)（MIT，commit `40d6848`）。该 Skill 包含 19 个文件、8 份 references、`scripts/pwrun`、模板、测试和 evals。
+
+实际转换过程暴露并修复了三类问题：
+
+1. Agent 最初写出条件语法不支持的 `inventory != null`，被 Loader 拒绝；
+2. 只给 Markdown 时 Agent 无法判断 `pwrun` 的真实 JSON 结构，诚实返回 `adapter: null`；
+3. 加入 `--include-scripts` 后，Agent 选中“只读 inventory”子流程，生成 `python scripts/pwrun inventory --config ... --json`；准备目标 `playwright.config.ts` 后，`run_skill_bundle.py --execute --allow-execution` 返回 `Outcome: Succeeded`。
+
+这说明复杂 Skill 会被压缩成**可验证的最小只读工作流**，而不是把整份浏览器自动化能力假装成已自动执行。
 
 ## YBSkill 是什么
 

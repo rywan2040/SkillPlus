@@ -194,6 +194,28 @@ def test_convert_skill_md_applies_placeholder_substitutions(tmp_path: Path):
     assert bundle["adapter_notes"] == "Target: owner/target"
 
 
+def test_convert_skill_md_includes_bundled_scripts_when_requested(tmp_path: Path):
+    source = tmp_path / "SKILL.md"
+    source.write_text("# Demo", encoding="utf-8")
+    script = tmp_path / "scripts" / "tool.py"
+    script.parent.mkdir()
+    script.write_text("print('SCRIPT_MARKER')", encoding="utf-8")
+    seen = {}
+
+    def drafter(markdown, keys):
+        seen["markdown"] = markdown
+        return {"skill": {"name": "demo", "actions": []}, "adapter": None}
+
+    convert_skill_md(
+        source,
+        tmp_path / "converted",
+        drafter=drafter,
+        include_scripts=True,
+    )
+
+    assert "SCRIPT_MARKER" in seen["markdown"]
+
+
 def test_convert_skill_md_rejects_conditions_with_unproduced_state_keys(tmp_path: Path):
     source = tmp_path / "SKILL.md"
     source.write_text("# Demo", encoding="utf-8")

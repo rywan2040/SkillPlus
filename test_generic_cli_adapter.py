@@ -142,3 +142,27 @@ def test_cli_json_execution_accepts_human_readable_action_output():
 
     assert ok is True
     assert error is None
+
+
+def test_cli_json_adapter_can_accept_nonzero_exit_with_json_evidence():
+    spec = {
+        "kind": "cli_json",
+        "observe_command": ["demo", "report"],
+        "observe_allow_nonzero": True,
+        "execution_allow_nonzero": True,
+        "state_map": {"ok": {"path": "$.ok"}},
+        "allowed_prefixes": [["demo", "report"]],
+    }
+
+    def runner(args, timeout, env=None):
+        return subprocess.CompletedProcess(args, 1, stdout='{"ok": false}', stderr="")
+
+    components = build_cli_json_adapter(spec, runner=runner)
+    state, observe_error = components["perception"].observe()
+    action = YBSkillAction(name="report", kind="shell", params={"command": "demo report"})
+    ok, execute_error = components["execution"].execute(action, state)
+
+    assert observe_error is None
+    assert state.get("ok") is False
+    assert ok is True
+    assert execute_error is None

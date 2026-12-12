@@ -89,7 +89,7 @@ class CliJsonPerception(YBPerception):
         except Exception as exc:
             self.last_error = str(exc)
             return YBSkillState(), exc
-        if result.returncode != 0:
+        if result.returncode != 0 and not self.spec.get("observe_allow_nonzero", False):
             error = RuntimeError(result.stderr.strip() or f"observe command exited {result.returncode}")
             self.last_error = str(error)
             return YBSkillState(), error
@@ -142,7 +142,7 @@ class CliJsonExecution(YBActionExecution):
             result = self._runner(args, self._perception._timeout, self._perception._env)
         except Exception as exc:
             return self._fail(exc)
-        if result.returncode != 0:
+        if result.returncode != 0 and not self._perception.spec.get("execution_allow_nonzero", False):
             return self._fail(RuntimeError(result.stderr.strip() or f"command exited {result.returncode}"))
         self._perception.last_error = ""
         return True, None

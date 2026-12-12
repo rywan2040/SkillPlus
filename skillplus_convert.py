@@ -114,6 +114,9 @@ def _validate_adapter(adapter: Any) -> dict[str, Any] | None:
         raise ConversionError("resource_flag and resource_value must be provided together")
     if flag is not None and (not isinstance(flag, str) or not isinstance(value, str) or not value):
         raise ConversionError("resource_flag/resource_value must be non-empty strings")
+    for key in ("observe_allow_nonzero", "execution_allow_nonzero"):
+        if key in adapter and not isinstance(adapter[key], bool):
+            raise ConversionError(f"adapter.{key} must be a boolean")
     return adapter
 
 
@@ -160,6 +163,7 @@ def convert_skill_md(
     name: str | None = None,
     goal: str | None = None,
     include_references: bool = False,
+    include_scripts: bool = False,
     force: bool = False,
     substitutions: dict[str, str] | None = None,
 ) -> dict[str, Any]:
@@ -171,6 +175,26 @@ def convert_skill_md(
             if path == source_path or path.name == "NOTICE.md":
                 continue
             references.append(f"\n\n---\nReference: {path.name}\n---\n{path.read_text(encoding='utf-8')}")
+        markdown += "".join(references)
+    if include_scripts:
+        references = []
+        scripts_dir = source_path.parent / "scripts"
+        total = 0
+        if scripts_dir.is_dir():
+            for path in sorted(scripts_dir.rglob("*")):
+                if not path.is_file() or path.suffix.lower() not in {
+                    "", ".py", ".sh", ".bash", ".js", ".ts", ".json", ".toml", ".yaml", ".yml"
+                }:
+                    continue
+                size = path.stat().st_size
+                if size > 50_000 or total + size > 200_000:
+                    references.append(f"\n\n---\nSkipped large script: {path.name} ({size} bytes)\n---\n")
+                    continue
+                total += size
+                references.append(
+                    f"\n\n---\nScript: {path.relative_to(source_path.parent)}\n---\n"
+                    f"{path.read_text(encoding='utf-8', errors='replace')}"
+                )
         markdown += "".join(references)
 
     draft = drafter(markdown, known_state_keys)
@@ -430,7 +454,9 @@ JSON shape:
     }},
     "allowed_prefixes": [["program", "allowed", "subcommand"]],
     "resource_flag": "optional-flag",
-    "resource_value": "optional-fixed-resource"
+    "resource_value": "optional-fixed-resource",
+    "observe_allow_nonzero": false,
+    "execution_allow_nonzero": false
   }},
   "adapter_notes": "short explanation, or why adapter is null"
 }}
@@ -439,7 +465,17 @@ Rules:
 - `fallback_order` must list every intended action name in execution order; never leave it empty when actions exist.
 - Preserve the source Skill's intent. Prefer the smallest observable, read-only workflow.
 - `post` must be an evidence condition over state keys produced by `adapter.state_map`.
+- Condition grammar is only `key ==|!=|>=|<=|>|< literal` joined by `&&`/`||`.
+  Literals are `true`, `false`, numbers, or quoted strings. Never use `null`,
+  arrays, function calls, or Python expressions.
 - `adapter.observe_command` must emit JSON on stdout; action commands may emit human-readable output.
+- If a documented command uses a nonzero exit code to signal an analyzed result
+  (for example a report containing failed tests), set `observe_allow_nonzero`
+  and/or `execution_allow_nonzero` to true. JSON is still required for observation.
+- Prefer direct argv execution. Do not wrap commands in `bash -c`, `sh -c`, or
+  `python -c` when the Skill documents a script; invoke the script with its
+  interpreter directly (for example `python scripts/pwrun doctor --json`).
+  Avoid `python3` on Windows; use `python` or an explicit placeholder.
 - Use `kind: "shell"` only when the action is a CLI command. Put the full command in `params.command`.
 - `adapter` may be null when no safe generic CLI/JSON adapter can represent the Skill.
 - If the command targets a repo/account/project/environment, set resource_flag/resource_value
@@ -507,6 +543,7 @@ def main(argv: list[str] | None = None) -> int:
         help="closed state vocabulary key (repeatable)",
     )
     parser.add_argument("--include-references", action="store_true")
+    parser.add_argument("--include-scripts", action="store_true")
     parser.add_argument("--force", action="store_true")
     parser.add_argument(
         "--set",
@@ -547,6 +584,7 @@ def main(argv: list[str] | None = None) -> int:
             name=args.name or None,
             goal=args.goal or None,
             include_references=args.include_references,
+            include_scripts=args.include_scripts,
             force=args.force,
             substitutions=substitutions,
         )
