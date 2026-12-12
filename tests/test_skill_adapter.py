@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 
 from adapters.github_actions import GitHubActionsExecution, GitHubActionsPerception
-from demo_skill_adapter import FakeGitHubRunner, run_demo
+from demos.demo_skill_adapter import FakeGitHubRunner, run_demo
 from skillmd_compiler import SkillMdGuidanceCompiler, read_skill_md
 from ybkit import YBSkillAction, YBSkillLoader, YBSkillState
 

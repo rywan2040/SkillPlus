@@ -12,9 +12,9 @@ import sys
 import tempfile
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).parent))
+sys.path.insert(0, str(Path(__file__).parent.parent))
 
-import mcp_server as M
+from yb_mcp import server as M
 from ybkit import (
     YBBehaviorStatus, YBMouseActionExecution, YBProcessPerception,
     YBScreenshotPerception, YBSkillAction, YBSkillBehavior, YBSkillLoader,
@@ -25,8 +25,8 @@ PASS = "[PASS]"
 FAIL = "[FAIL]"
 results = []
 
-REPO = Path(__file__).parent
-DEMO_ADAPTER = REPO / "mcp_adapter_demo.py"
+REPO = Path(__file__).parent.parent
+DEMO_ADAPTER = REPO / "yb_mcp" / "adapter_demo.py"
 
 CRASH_ADAPTER = '''
 import sys

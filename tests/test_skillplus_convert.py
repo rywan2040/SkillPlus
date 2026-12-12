@@ -10,8 +10,8 @@ from pathlib import Path
 
 import pytest
 
-import skillplus_convert
-from skillplus_convert import (
+import converter.skillplus_convert as skillplus_convert
+from converter.skillplus_convert import (
     ConversionError,
     HermesCommandDrafter,
     convert_skill_md,

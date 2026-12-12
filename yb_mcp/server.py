@@ -28,7 +28,7 @@ import uuid
 from pathlib import Path
 from typing import Any, Iterator
 
-sys.path.insert(0, str(Path(__file__).parent))
+sys.path.insert(0, str(Path(__file__).parent.parent))
 
 import anyio
 from mcp.server.fastmcp import FastMCP

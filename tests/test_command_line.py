@@ -1,6 +1,6 @@
 """Tests for portable command-line splitting."""
 
-from command_line import split_command
+from converter.command_line import split_command
 
 
 def test_split_command_windows_preserves_spaced_paths_and_quoted_arguments():

@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from skillplus_convert import extract_json_object, _substitute
+from converter.skillplus_convert import extract_json_object, _substitute
 from skillmd_compiler import SkillMdGuidanceCompiler
 
 

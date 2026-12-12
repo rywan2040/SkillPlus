@@ -14,7 +14,7 @@ import subprocess
 from pathlib import Path
 from typing import Any, Callable
 
-from command_line import split_command
+from converter.command_line import split_command
 from ybkit import YBSkillLoader, _keys_in_expression, configure_utf8_output
 
 

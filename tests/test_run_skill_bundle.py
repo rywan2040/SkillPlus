@@ -6,7 +6,7 @@ import json
 import subprocess
 from pathlib import Path
 
-from run_skill_bundle import run_bundle
+from converter.run_skill_bundle import run_bundle
 
 
 def _write_bundle(root: Path) -> Path:

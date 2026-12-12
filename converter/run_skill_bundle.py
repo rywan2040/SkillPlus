@@ -6,8 +6,8 @@ import argparse
 import json
 from pathlib import Path
 
-from generic_cli_adapter import build_cli_json_adapter
-from skillplus_convert import (
+from converter.generic_cli_adapter import build_cli_json_adapter
+from converter.skillplus_convert import (
     ConversionError,
     _validate_adapter,
     validate_skill_adapter_consistency,

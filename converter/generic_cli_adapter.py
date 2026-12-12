@@ -12,7 +12,7 @@ import re
 import subprocess
 from typing import Callable
 
-from command_line import split_command
+from converter.command_line import split_command
 from ybkit import YBActionExecution, YBPerception, YBSkillState
 
 Runner = Callable[..., subprocess.CompletedProcess]

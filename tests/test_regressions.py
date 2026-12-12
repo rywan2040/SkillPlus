@@ -192,7 +192,7 @@ def test_already_satisfied_goal_does_not_execute_actions(tmp_path: Path):
 
 
 def test_windows_demo_never_kills_browser_processes(tmp_path: Path, monkeypatch):
-    import main_windows
+    from demos import main_windows
 
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(main_windows.YBSkillExecutor, "run_skill", lambda self, skill: ("Succeeded", None, None))
@@ -209,7 +209,7 @@ def test_windows_demo_never_kills_browser_processes(tmp_path: Path, monkeypatch)
 
 
 def test_windows_perception_isolates_demo_from_preexisting_browsers(monkeypatch):
-    import main_windows
+    from demos import main_windows
 
     launched = [False]
 
@@ -235,7 +235,7 @@ def test_windows_perception_isolates_demo_from_preexisting_browsers(monkeypatch)
 
 
 def test_windows_executor_honors_allowed_macos_command_after_normalization(monkeypatch):
-    import main_windows
+    from demos import main_windows
 
     shell = main_windows.YBWindowsShellExecutor()
     shell.allow_command('open -a "Google Chrome"')
@@ -258,7 +258,7 @@ def test_windows_executor_honors_allowed_macos_command_after_normalization(monke
 
 
 def test_http_navigation_failure_is_not_reported_as_success(monkeypatch):
-    import main_http
+    from demos import main_http
 
     perception = main_http.YBHttpPerception()
 
@@ -280,7 +280,7 @@ def test_http_navigation_failure_is_not_reported_as_success(monkeypatch):
 
 
 def test_http_navigation_rejects_loopback_before_network(monkeypatch):
-    import main_http
+    from demos import main_http
 
     perception = main_http.YBHttpPerception()
     opened: list[str] = []
@@ -305,7 +305,7 @@ def test_http_navigation_rejects_loopback_before_network(monkeypatch):
 
 
 def test_http_post_data_rejects_non_demo_hosts_before_network(monkeypatch):
-    import main_http
+    from demos import main_http
 
     perception = main_http.YBHttpPerception()
     opened: list[str] = []

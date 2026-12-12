@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import subprocess
 
-from generic_cli_adapter import build_cli_json_adapter
+from converter.generic_cli_adapter import build_cli_json_adapter
 from ybkit import YBSkillAction, YBSkillState
 
 
