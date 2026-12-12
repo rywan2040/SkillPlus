@@ -47,6 +47,7 @@ class YBWindowsPerception:
     def __init__(self, launched: Callable[[], bool] | None = None) -> None:
         self._running = False
         self._which = None
+        self._actual_running = False
         self._launched = launched
         self._ignore_running_once = False
 
@@ -89,6 +90,7 @@ class YBWindowsPerception:
 
             self._running = running
             self._which = which
+            self._actual_running = actual_running  # raw process table, no demo gate
 
             state.set_bool("browser_running", running)
             # Store which browser as a number for condition matching
@@ -275,7 +277,7 @@ def main() -> None:
     initial_state, initial_err = perception.observe()
     if initial_err is not None:
         print(f"  [Baseline] perception warning: {initial_err}")
-    if initial_state.get("browser_running"):
+    if perception._actual_running:
         print("  [Baseline] browser already running — simulating fresh state for Run 1")
         perception.ignore_running_once()
 

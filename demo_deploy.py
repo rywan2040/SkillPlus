@@ -82,8 +82,9 @@ class DeploySynthesizer(YBBehaviorSynthesizer):
     def synthesize(self, p, state, behavior):
         env = self._world.env
         # LLM 的猜测：尝试一个新命令，但它并不正确（合成 ≠ 正确）
-        guess = f"deploy svc --env {env} --tag=latest"  # 少 --rolling/--canary，prod 不健康
-        if env == "prod":
+        if env == "staging":
+            guess = "deploy svc --env staging --tag=v1"  # tag 版本不对，staging 不健康
+        else:
             guess = "deploy svc --env prod --force"  # prod 上 --force 不是滚动发布，不健康
         print(f"  [Synthesizer] LLM 猜测部署命令（未验证）: '{guess}'")
         return [{
@@ -194,15 +195,15 @@ def main() -> None:
     world2 = DeployWorld()
     world2.env = "prod"
     ex2 = build_executor(world2, registry, store, trace)
-    # 停滞计数下，"有新反馈"的轮次仍算自主探索；连续两轮无新假设才切协作。
-    # 因此需要 6 次运行：挂起 → 4 轮自主 → 第 6 次人补正确命令收束。
+    # 停滞计数下，feedback 在分支注册/驳回后不再增长，停滞计数每轮 +1。
+    # 因此需要 6 次运行：挂起 → 2 轮自主(有反馈) → 2 轮停滞 → 第 5 次切协作 → 第 6 次复用。
     for i in range(6):
-        label = ["首次·staging命令不适用→挂起",
+        label = ["首次·旧模板不适用→挂起",
                  "召回·LLM合成→长新分支被驳回",
                  "再召回·继续衰减",
                  "停滞1·仍给自主机会",
-                 "无新假设·继续停滞",
-                 "切协作·人补滚动发布命令→verified"][i]
+                 "停滞2·切协作·人补滚动发布命令→verified",
+                 "复用·verified分支直接成功"][i]
         print(f"\n--- 第{i+1}次 · {label} ---")
         outcome, _f, _p = ex2.run_skill(skill)
         print(f"  => outcome={outcome}")
