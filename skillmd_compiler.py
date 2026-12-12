@@ -40,5 +40,11 @@ class SkillMdGuidanceCompiler(YBGuidanceCompiler):
         if isinstance(draft, dict):
             return json.dumps(draft, ensure_ascii=False)
         if isinstance(draft, str):
+            try:
+                json.loads(draft)
+            except json.JSONDecodeError as exc:
+                raise ValueError(
+                    f"skill drafter returned invalid JSON: {exc}"
+                ) from exc
             return draft
         raise TypeError("skill drafter must return a dict or JSON string")

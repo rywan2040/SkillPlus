@@ -290,6 +290,11 @@ def demo_branching() -> None:
 
     from ybkit import YBFilePropositionStore, YBTraceLog
 
+    # Clean stale state from prior runs so reruns don't recall old propositions.
+    for stale in (Path("workspace") / "branch_prop.ndjson", Path("workspace") / "branch_trace.ndjson"):
+        if stale.exists():
+            stale.unlink()
+
     base_skill = YBSkill(goal="登录 GitHub", name="login_github")
     store = YBFilePropositionStore(Path("workspace") / "branch_prop.ndjson")
     trace = YBTraceLog(Path("workspace") / "branch_trace.ndjson")

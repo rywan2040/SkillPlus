@@ -1092,7 +1092,7 @@ class YBFilePropositionStore:
                 try:
                     p = YBOpenProposition.from_dict(json.loads(line))
                     loaded[p.identifier] = p
-                except (json.JSONDecodeError, KeyError, TypeError):
+                except (json.JSONDecodeError, KeyError, TypeError, AttributeError):
                     continue
         self._items = loaded
 

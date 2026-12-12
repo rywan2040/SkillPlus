@@ -131,6 +131,10 @@ GUIDANCE = "我要在办公环境启动那个应用，双击图标或者命令�
 
 def run_pipeline(skill, label: str) -> str:
     """统一的后续流程：感知→召回→收束→内化→复用，与人的介入方式无关。"""
+    # Clean stale state from prior runs so reruns don't recall old propositions.
+    for stale in (WORKSPACE / f"boot_{label}.ndjson", WORKSPACE / f"boot_trace_{label}.ndjson"):
+        if stale.exists():
+            stale.unlink()
     store = YBFilePropositionStore(WORKSPACE / f"boot_{label}.ndjson")
     trace = YBTraceLog(WORKSPACE / f"boot_trace_{label}.ndjson")
     registry = YBBehaviorRegistry()

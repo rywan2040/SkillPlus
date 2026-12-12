@@ -102,6 +102,7 @@ class YBWindowsPerception:
         except Exception as e:
             state.set_bool("browser_running", False)
             state.set_number("chrome_icon_confidence", 0.3)
+            return state, e
 
         return state, None
 
@@ -159,10 +160,10 @@ class YBWindowsShellExecutor:
         # Simulate: model can't find the right entry until collaborative provides it
         is_allowed = raw_cmd in self._allowed or cmd in self._allowed
 
-        # Also allow commands that are obviously correct (for run 5 internalization)
-        is_correct_browser = cmd in ("start chrome", "start msedge", "start firefox")
-
-        should_execute = is_allowed or (is_correct_browser and "msedge" in cmd)
+        # Only the correct Windows browser (msedge) may bypass the allow gate —
+        # this simulates "collaborative convergence provided the right entry".
+        # Exact match, not substring: "start msedge --foo" must not bypass.
+        should_execute = is_allowed or cmd == "start msedge"
 
         if not should_execute:
             print(f"  [Windows] shell → {cmd} (not allowed yet, no effect)")
@@ -267,6 +268,16 @@ def main() -> None:
 
     shell = YBWindowsShellExecutor()
     perception = YBWindowsPerception(lambda: shell.has_launched)
+
+    # Baseline check: if a browser is already running, the demo's convergence
+    # narrative collapses (Run 1 sees browser_running=True and skips to SUCCEEDED).
+    # Simulate a fresh world for the first observation so the narrative holds.
+    initial_state, initial_err = perception.observe()
+    if initial_err is not None:
+        print(f"  [Baseline] perception warning: {initial_err}")
+    if initial_state.get("browser_running"):
+        print("  [Baseline] browser already running — simulating fresh state for Run 1")
+        perception.ignore_running_once()
 
     store = YBFilePropositionStore(prop_path, recall_threshold=0.50)
     trace = YBTraceLog(trace_path)

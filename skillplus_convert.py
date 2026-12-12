@@ -27,20 +27,20 @@ class ConversionError(RuntimeError):
 
 def _json_object_at(text: str, start: int) -> dict[str, Any] | None:
     depth = 0
-    in_string = False
+    in_string: str | None = None  # None, '"', or "'"
     escaped = False
     for index in range(start, len(text)):
         char = text[index]
-        if in_string:
+        if in_string is not None:
             if escaped:
                 escaped = False
             elif char == "\\":
                 escaped = True
-            elif char == '"':
-                in_string = False
+            elif char == in_string:
+                in_string = None
             continue
-        if char == '"':
-            in_string = True
+        if char in ('"', "'"):
+            in_string = char
         elif char == "{":
             depth += 1
         elif char == "}":
@@ -58,16 +58,30 @@ def extract_json_object(text: str) -> dict[str, Any]:
     """Extract the first complete JSON object from Agent output.
 
     Hermes may append a `session_id:` footer or wrap the answer in a Markdown
-    code fence, so callers cannot assume stdout is pure JSON.
+    code fence, so callers cannot assume stdout is pure JSON.  Single-quoted
+    strings (common in prose) are tracked so a ``{...}`` inside them is not
+    mistaken for the draft.
     """
     if not isinstance(text, str) or not text.strip():
         raise ConversionError("Agent returned empty output")
+    in_string: str | None = None
+    escaped = False
     for index, char in enumerate(text):
-        if char != "{":
+        if in_string is not None:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == in_string:
+                in_string = None
             continue
-        value = _json_object_at(text, index)
-        if value is not None:
-            return value
+        if char in ('"', "'"):
+            in_string = char
+            continue
+        if char == "{":
+            value = _json_object_at(text, index)
+            if value is not None:
+                return value
     raise ConversionError("Agent output did not contain a complete JSON object")
 
 
@@ -142,11 +156,26 @@ def _write_json(path: Path, value: Any) -> None:
     path.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
+import re
+
 def _substitute(value: Any, replacements: dict[str, str]) -> Any:
+    """Replace placeholder tokens bounded by non-alphanumeric characters.
+
+    A bare substring replace would corrupt unrelated text (e.g. --set a=B
+    turns "example" into "exBmple"). Each key must appear as a standalone
+    token, not as a substring inside a larger identifier.  All replacements
+    are applied in a single pass so values cannot chain (a→b then b→c).
+    """
     if isinstance(value, str):
-        for old, new in replacements.items():
-            value = value.replace(old, new)
-        return value
+        if not replacements:
+            return value
+        sorted_keys = sorted(replacements, key=len, reverse=True)
+        pattern = re.compile(
+            r'(?<![A-Za-z0-9_])(' +
+            r'|'.join(re.escape(k) for k in sorted_keys) +
+            r')(?![A-Za-z0-9_])'
+        )
+        return pattern.sub(lambda m: replacements[m.group(0)], value)
     if isinstance(value, list):
         return [_substitute(item, replacements) for item in value]
     if isinstance(value, dict):
@@ -171,10 +200,20 @@ def convert_skill_md(
     source_path, markdown = _read_source(source)
     if include_references:
         references = []
+        total = 0
         for path in sorted(source_path.parent.rglob("*.md")):
             if path == source_path or path.name == "NOTICE.md":
                 continue
-            references.append(f"\n\n---\nReference: {path.name}\n---\n{path.read_text(encoding='utf-8')}")
+            try:
+                content = path.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            size = len(content)
+            if size > 50_000 or total + size > 200_000:
+                references.append(f"\n\n---\nSkipped large reference: {path.name} ({size} bytes)\n---\n")
+                continue
+            total += size
+            references.append(f"\n\n---\nReference: {path.name}\n---\n{content}")
         markdown += "".join(references)
     if include_scripts:
         references = []
