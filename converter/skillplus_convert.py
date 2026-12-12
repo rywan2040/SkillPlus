@@ -136,6 +136,15 @@ def _validate_adapter(adapter: Any) -> dict[str, Any] | None:
     for key in ("observe_allow_nonzero", "execution_allow_nonzero"):
         if key in adapter and not isinstance(adapter[key], bool):
             raise ConversionError(f"adapter.{key} must be a boolean")
+    scripts = adapter.get("scripts")
+    if scripts is not None:
+        if not isinstance(scripts, dict):
+            raise ConversionError("adapter.scripts must be an object mapping name → path")
+        for name, path in scripts.items():
+            if not isinstance(name, str) or not name:
+                raise ConversionError("adapter.scripts keys must be non-empty strings")
+            if not isinstance(path, str) or not path:
+                raise ConversionError(f"adapter.scripts.{name} must be a non-empty path string")
     return adapter
 
 
@@ -500,7 +509,10 @@ JSON shape:
     "resource_flag": "optional-flag",
     "resource_value": "optional-fixed-resource",
     "observe_allow_nonzero": false,
-    "execution_allow_nonzero": false
+    "execution_allow_nonzero": false,
+    "scripts": {{
+      "script_name": "scripts/script_name.py"
+    }}
   }},
   "adapter_notes": "short explanation, or why adapter is null"
 }}
@@ -513,6 +525,9 @@ Rules:
   Literals are `true`, `false`, numbers, or quoted strings. Never use `null`,
   arrays, function calls, or Python expressions.
 - `adapter.observe_command` must emit JSON on stdout; action commands may emit human-readable output.
+- Script actions: use `kind: "script"` with `params: {{"script": "name"}}`. The adapter's
+  `scripts` dict maps name → script path. The framework enforces timeout + requires
+  stdout JSON. Scripts are first-class convergence products alongside YBSkill.
 - If a documented command uses a nonzero exit code to signal an analyzed result
   (for example a report containing failed tests), set `observe_allow_nonzero`
   and/or `execution_allow_nonzero` to true. JSON is still required for observation.

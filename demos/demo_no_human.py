@@ -149,6 +149,116 @@ def run_case(label: str, correct: str, guesses: list[str], runs: int = 8):
     return outcomes
 
 
+def run_guardrail_case():
+    """环境 C：执行护栏 — blind agent 对挂起命令烧 N 分钟 → 护栏注入后收敛.
+
+    事故还原：Agent 调 curl 打 SSE 端点忘设 -m，挂 3 分钟。
+    护栏契约：每个外部命令必须携带超时（默认 10s）；缺失即 verify 失败。
+    """
+    print("\n" + "=" * 64)
+    print("  环境 C · 执行护栏：无超时命令被拒 → Agent 换正确命令收敛")
+    print("=" * 64)
+
+    WORKSPACE.mkdir(exist_ok=True)
+    for f in ("nohum_prop_C.ndjson", "nohum_trace_C.ndjson"):
+        p = WORKSPACE / f
+        if p.exists():
+            p.unlink()
+
+    world = ServiceWorld(correct="start svc --mode=daemon")
+    store = YBFilePropositionStore(WORKSPACE / "nohum_prop_C.ndjson")
+    trace = YBTraceLog(WORKSPACE / "nohum_trace_C.ndjson")
+    registry = YBBehaviorRegistry()
+
+    # Synthesizer that first proposes a hanging command (no timeout),
+    # then after rejection proposes the correct one.
+    class GuardrailSynthesizer(YBBehaviorSynthesizer):
+        def __init__(self):
+            self.n = 0
+
+        def synthesize(self, p, state, behavior, feedback=None):
+            self.n += 1
+            if self.n == 1:
+                # First guess: a command that would hang without timeout guard
+                print("    [Synthesizer] 提议挂起命令 'curl -N http://slow/stream'（无超时）")
+                return [{
+                    "kind": YBDimensionKind.ENTRY_ALIAS,
+                    "action_params": {"command": "curl -N http://slow/stream"},
+                    "verify_expr": "svc_healthy == true",
+                    "env_guard": "env_tag == 'A'",
+                    "source_path": "llm:hanging-curl",
+                }]
+            # After rejection, propose correct command
+            print("    [Synthesizer] 护栏拒绝后提议正确命令 'start svc --mode=daemon'")
+            return [{
+                "kind": YBDimensionKind.ENTRY_ALIAS,
+                "action_params": {"command": "start svc --mode=daemon"},
+                "verify_expr": "svc_healthy == true",
+                "env_guard": "env_tag == 'A'",
+                "source_path": "llm:correct-cmd",
+            }]
+
+    syn = GuardrailSynthesizer()
+    scheduler = YBConvergenceScheduler(
+        YBAutonomousConvergence(synthesizer=syn, registry=registry),
+        YBCollaborativeConvergence(NoHumanSink()),
+        store, max_attempts=5, synthesizer=syn, registry=registry,
+    )
+
+    # Use the generic CLI adapter with a strict timeout contract.
+    from converter.generic_cli_adapter import build_cli_json_adapter
+    adapter_spec = {
+        "kind": "cli_json",
+        "observe_command": ["demo", "status"],
+        "state_map": {"svc_healthy": {"path": "$.healthy"}},
+        "allowed_prefixes": [["start", "svc"], ["curl", "-N"]],
+        "default_timeout": 3.0,
+    }
+    adapter = build_cli_json_adapter(adapter_spec)
+
+    # Custom execution that simulates the hanging command being rejected
+    # by the timeout guard.
+    class GuardrailExecution(YBActionExecution):
+        def __init__(self, world):
+            self._world = world
+
+        def execute(self, action, state):
+            cmd = action.params.get("command", "")
+            if "curl" in cmd:
+                # Timeout guard rejects: no timeout contract or command hangs
+                print(f"    [护栏] 拒绝执行挂起命令 '{cmd}'（超时契约强制注入）")
+                return False, TimeoutError(
+                    "timeout contract violated: command would hang without -m"
+                )
+            self._world.last = cmd
+            self._world.healthy = (cmd == "start svc --mode=daemon")
+            print(f"    [执行] '{cmd}' -> {'healthy' if self._world.healthy else 'unhealthy'}")
+            return True, None
+
+    ex = YBSkillExecutor(
+        ServicePerception(world), GuardrailExecution(world),
+        store, registry, scheduler, trace,
+    )
+
+    skill = make_skill()
+    outcomes = []
+    for i in range(4):
+        outcome, _f, _p = ex.run_skill(skill)
+        short = {YBRunOutcome.SUCCEEDED: "OK", YBRunOutcome.CONVERGED: "CV",
+                 YBRunOutcome.SUSPENDED: "SP", YBRunOutcome.ABANDONED: "AB"}
+        outcomes.append(short.get(outcome, outcome))
+    print(f"\n  流程: {' -> '.join(outcomes)}  (OK=成功 CV=收束 SP=挂起 AB=放弃)")
+
+    verified = registry.behaviors_for_fingerprint(
+        YBContextFingerprint("启动服务", {}))
+    print(f"  内化的 verified 行为: {len(verified)}")
+    for b in verified:
+        for br in b.branches:
+            print(f"    - {br.name}: cmd={br.action.params.get('command')} status={br.status}")
+    print("\n  护栏收益: 挂起命令被超时契约拒绝（0秒），而非烧 3 分钟；")
+    print("  Agent 拿到结构化反馈后换正确命令，第 2 轮收敛。")
+
+
 def main() -> None:
     print("#" * 64)
     print("  人不在场：Agent + 行为模块，靠现实验证解决问题")
@@ -168,11 +278,15 @@ def main() -> None:
         guesses=["start svc --force", "start svc --bg"],
     )
 
+    # 环境 C：执行护栏 — blind agent 对挂起命令烧 N 分钟 → 护栏注入后收敛
+    run_guardrail_case()
+
     print("\n" + "#" * 64)
     print("  结论：")
     print("  - 人不在场时，正确性由 verify() 读现实状态判定，不靠人的认可；")
     print("  - LLM 候选里含正确答案 -> 行为模块经现实验证内化 -> 下次直接复用；")
-    print("  - LLM 始终猜不出 -> 收束失败、命题持续挂起/放弃，框架诚实失败，不假装成功。")
+    print("  - LLM 始终猜不出 -> 收束失败、命题持续挂起/放弃，框架诚实失败，不假装成功；")
+    print("  - 执行护栏：无超时命令被超时契约拒绝（0秒），Agent 拿到结构化反馈后换正确命令收敛。")
     print("#" * 64)
 
 

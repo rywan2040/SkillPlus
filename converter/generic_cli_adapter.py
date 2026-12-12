@@ -112,12 +112,17 @@ class CliJsonExecution(YBActionExecution):
     def __init__(self, perception: CliJsonPerception, runner: Runner | None = None) -> None:
         self._perception = perception
         self._runner = runner or perception._runner
+        self._timed_out_actions: set[str] = set()
 
     def _fail(self, error: Exception):
         self._perception.last_error = str(error)
         return False, error
 
     def execute(self, action, state: YBSkillState) -> tuple[bool, Exception | None]:
+        # --- Script action: resolve script:<name> from adapter spec ---
+        if action.kind == "script":
+            return self._execute_script(action)
+        # --- Shell action: existing allowlist + resource pin ---
         command = action.params.get("command", "")
         if not isinstance(command, str) or not command.strip():
             return self._fail(ValueError("command must be a non-empty string"))
@@ -142,12 +147,69 @@ class CliJsonExecution(YBActionExecution):
                 return self._fail(ValueError(
                     f"command resource must match configured resource: {expected}"
                 ))
+        # --- Timeout contract: framework always injects, never bare exec ---
+        timeout = self._perception._timeout
+        if timeout <= 0:
+            return self._fail(ValueError(
+                "timeout contract violated: no timeout configured for command execution"
+            ))
         try:
-            result = self._runner(args, self._perception._timeout, self._perception._env)
+            result = self._runner(args, timeout, self._perception._env)
+        except subprocess.TimeoutExpired:
+            # Track retry-after-timeout: same action retried after timeout = defect
+            self._timed_out_actions.add(action.name)
+            return self._fail(TimeoutError(
+                f"command timed out after {timeout}s: {command[:80]}"
+            ))
         except Exception as exc:
             return self._fail(exc)
         if result.returncode != 0 and not self._perception.spec.get("execution_allow_nonzero", False):
             return self._fail(RuntimeError(result.stderr.strip() or f"command exited {result.returncode}"))
+        self._perception.last_error = ""
+        return True, None
+
+    def _execute_script(self, action) -> tuple[bool, Exception | None]:
+        """Execute a script action: resolve script:<name>, enforce timeout + JSON."""
+        scripts = self._perception.spec.get("scripts", {})
+        script_name = action.params.get("script", "")
+        if not script_name:
+            return self._fail(ValueError("script action requires 'script' param"))
+        script_path = scripts.get(script_name)
+        if script_path is None:
+            return self._fail(ValueError(f"unknown script: {script_name!r}"))
+        script_file = Path(script_path)
+        if not script_file.is_file():
+            return self._fail(ValueError(f"script file not found: {script_path}"))
+        timeout = self._perception._timeout
+        if timeout <= 0:
+            return self._fail(ValueError(
+                "timeout contract violated: no timeout configured for script execution"
+            ))
+        try:
+            result = self._runner(
+                [sys.executable, str(script_file)],
+                timeout, self._perception._env,
+            )
+        except subprocess.TimeoutExpired:
+            self._timed_out_actions.add(action.name)
+            return self._fail(TimeoutError(
+                f"script timed out after {timeout}s: {script_name}"
+            ))
+        except Exception as exc:
+            return self._fail(exc)
+        # Script stdout must be JSON (reuse observe contract)
+        try:
+            data = json.loads(result.stdout)
+        except json.JSONDecodeError as exc:
+            return self._fail(ValueError(
+                f"script stdout is not valid JSON: {exc}"
+            ))
+        if not isinstance(data, dict):
+            return self._fail(ValueError("script stdout must be a JSON object"))
+        # Feed script output into perception state map
+        state = _state_from_json(data, self._perception.spec["state_map"])
+        state._values["last_execution_error"] = self._perception.last_error
+        self._perception.last_state = state
         self._perception.last_error = ""
         return True, None
 

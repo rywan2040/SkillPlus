@@ -58,6 +58,7 @@ except ImportError:  # pragma: no cover - POSIX
 class YBActionKind:
     MOUSE = "mouse"
     SHELL = "shell"
+    SCRIPT = "script"
 
 class YBRunOutcome:
     SUCCEEDED = "Succeeded"
@@ -91,6 +92,8 @@ class YBSkillErrorType:
     PRECONDITION_FAILED = "PreconditionFailed"
     EXECUTION_FAILED = "ExecutionFailed"
     POSTCONDITION_TIMEOUT = "PostconditionTimeout"
+    NO_TIMEOUT_EXEC = "NoTimeoutExec"
+    RETRY_AFTER_TIMEOUT = "RetryAfterTimeout"
 
 
 class YBConditionError(ValueError):
@@ -1230,12 +1233,14 @@ class YBTraceLog:
 
     def append(self, skill: str, actions_tried: list[str], success_at_action: str | None,
                retries: int, duration: float, outcome: str, proposition_id: str | None,
-               low_conf_probe: bool) -> None:
+               low_conf_probe: bool, error_type: str | None = None,
+               error_msg: str | None = None) -> None:
         row = {
             "skill": skill, "actionsTried": actions_tried,
             "successAtAction": success_at_action or "", "retries": retries,
             "duration": duration, "outcome": outcome,
             "propositionId": proposition_id or "", "lowConfidenceProbe": low_conf_probe,
+            "errorType": error_type or "", "errorMsg": error_msg or "",
             "timestamp": datetime.now(timezone.utc).isoformat(),
         }
         self._url.parent.mkdir(parents=True, exist_ok=True)
@@ -2484,8 +2489,20 @@ class YBSkillExecutor:
             self._chain_at(candidates, i + 1, ctx)
             return
         ctx.tried.append(f"{cand.reason}:{a.name}")
-        ok, _err = self._execution.execute(a, self._current_state)
+        ok, err = self._execution.execute(a, self._current_state)
         if not ok:
+            # Retry-after-timeout: same action timed out before and is being retried.
+            timed_out_before = (
+                hasattr(self._execution, "_timed_out_actions")
+                and a.name in self._execution._timed_out_actions
+            )
+            if timed_out_before:
+                ctx.retries += 1
+                self._write_trace(ctx, YBRunOutcome.SUSPENDED, None, None,
+                                 error_type=YBSkillErrorType.RETRY_AFTER_TIMEOUT,
+                                 error_msg=f"action '{a.name}' retried after timeout")
+                self._chain_at(candidates, i + 1, ctx)
+                return
             ctx.retries += 1
             self._chain_at(candidates, i + 1, ctx)
             return
@@ -2523,12 +2540,15 @@ class YBSkillExecutor:
         ctx.outcome, ctx.failure, ctx.proposition_id = YBRunOutcome.SUSPENDED, f, p.identifier
 
     def _write_trace(self, ctx: _RunCtx, outcome: str,
-                     success: str | None, pid: str | None) -> None:
+                    success: str | None, pid: str | None,
+                    error_type: str | None = None,
+                    error_msg: str | None = None) -> None:
         self._trace.append(
             skill=ctx.skill.name, actions_tried=list(ctx.tried),
             success_at_action=success, retries=ctx.retries,
             duration=time.time() - ctx.start_time, outcome=outcome,
             proposition_id=pid, low_conf_probe=ctx.low_confidence_probe,
+            error_type=error_type, error_msg=error_msg,
         )
 
 

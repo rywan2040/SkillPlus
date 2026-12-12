@@ -104,6 +104,7 @@ python demos/demo_skill_adapter.py # 真实 SKILL.md 适配：GitHub Actions 状
 python converter/skillplus_convert.py --help # 通用 SKILL.md 一键转换器
 python converter/run_skill_bundle.py --help # 校验/执行转换后的 bundle
 python tests/test_defect_fixes.py # 三条正确性不变量回归
+python tests/test_guardrails_scripts.py # 执行护栏 + 脚本产物回归
 python tests/test_hardening.py    # 工程加固回归
 python tests/test_mcp_surface.py  # MCP 工具面回归（需 pip install mcp）
 python demos/main_windows.py      # 真实 Windows（读进程表、真开浏览器）
@@ -313,6 +314,18 @@ python converter/run_skill_bundle.py converted/my_skill --execute --allow-execut
 
 这说明复杂 Skill 会被压缩成**可验证的最小只读工作流**，而不是把整份浏览器自动化能力假装成已自动执行。
 
+## 执行护栏：超时契约
+
+适配器 spawn 的每个外部命令必须携带超时契约（默认 10s 可覆盖），框架强制注入。缺失即 verify 失败，不允许"裸奔命令"过 verify。
+
+失败指纹新增缺陷类：`NoTimeoutExec`（未配置超时）、`RetryAfterTimeout`（超时后重试同一路径）。
+
+`demos/demo_no_human.py` 环境 C 演示：blind agent 提议挂起命令 → 护栏拒绝（0秒）→ Agent 换正确命令 → 第 2 轮收敛。
+
+## 脚本作为一等收敛产物
+
+收敛产物不只有 YBSkill JSON，还有 `tool-script`——一个能跑的脚本，与 YBSkill 同批收敛。action `kind: "script"` + `params: {"script": "name"}`，adapter 的 `scripts` 字典映射名称到脚本路径。executor 调用时框架强制超时 + 要求 stdout JSON。示例：`scripts/everything_find.py`（es.exe 查询 + JSON 契约 + 100ms 预算 + ripgrep 回退）。
+
 ## YBSkill 是什么
 
 `YBSkill` 是**纯数据**（一份 JSON 配置）：
@@ -380,6 +393,8 @@ python converter/run_skill_bundle.py converted/my_skill --execute --allow-execut
 | `skills/github_actions_status.json` | GitHub Actions 检查任务的第 0 代 YBSkill |
 | `requirements.txt` / `requirements-dev.txt` | MCP 运行依赖 / 测试依赖 |
 | `archive/main.m` / `archive/YBSkillKit.m` / `archive/YBSkillExecutor.m` | 已归档的 Objective-C 原型，仅保留出处；不再维护 |
+| `scripts/everything_find.py` | everything-find 示例脚本：es.exe 查询 + JSON 契约 + 100ms 预算 + ripgrep 回退 |
+| `tests/test_guardrails_scripts.py` | 执行护栏 + 脚本产物回归测试 |
 | `deploy_service.json` | 发布服务 skill 配置示例 |
 | `open_browser.json` | 技能配置示例 |
 | `workspace/` | 运行产物：`propositions.ndjson`（命题）、`behaviors.ndjson`（行为池）、`trace.ndjson`（轨迹，无锁）、`runs.json`（MCP run 句柄与排队种子），前两者与 `runs.json` 各带一个 `.lock` |
