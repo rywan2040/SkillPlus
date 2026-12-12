@@ -10,7 +10,7 @@ import tempfile
 import threading
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).parent))
+sys.path.insert(0, str(Path(__file__).parent.parent))
 from ybkit import (
     YBActionExecution, YBActionKind, YBClarificationSink, YBCollaborativeConvergence,
     YBCondition, YBConditionError, YBSkillAction, YBSkill, YBSkillBehavior,
