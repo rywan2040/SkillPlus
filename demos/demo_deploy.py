@@ -137,7 +137,7 @@ class _NullSink(YBClarificationSink):
 
 def load_skill() -> YBSkill:
     """skill 作为启动素材，由 loader 从 JSON 加载并校验。"""
-    data = (Path(__file__).parent / "deploy_service.json").read_text(encoding="utf-8")
+    data = (Path(__file__).parent.parent / "deploy_service.json").read_text(encoding="utf-8")
     loader = YBSkillLoader()
     skill, err = loader.load_from_json(data)
     if skill is None:
