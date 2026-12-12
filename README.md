@@ -95,19 +95,19 @@ python test_mcp_surface.py
 ## 运行
 
 ```bash
-python main.py              # 通用演示（模拟世界，跨平台）
-python demo_bootstrap.py    # 冷启动：Skill / 指导 / 两者都给
-python demo_no_human.py     # 人不在场：自主收敛与诚实失败
-python demo_feedback.py     # 反馈通道：盲猜卡住 vs 带反馈收敛
-python demo_deploy.py       # 真实话题（发布服务）+ 跨环境分支
-python demo_skill_adapter.py # 真实 SKILL.md 适配：GitHub Actions 状态检查
-python skillplus_convert.py --help # 通用 SKILL.md 一键转换器
-python run_skill_bundle.py --help # 校验/执行转换后的 bundle
-python test_defect_fixes.py # 三条正确性不变量回归
-python test_hardening.py    # 工程加固回归
-python test_mcp_surface.py  # MCP 工具面回归（需 pip install mcp）
-python main_windows.py      # 真实 Windows（读进程表、真开浏览器）
-python main_http.py         # HTTP 场景（httpbin.org，依赖外网）
+python demos/main.py              # 通用演示（模拟世界，跨平台）
+python demos/demo_bootstrap.py    # 冷启动：Skill / 指导 / 两者都给
+python demos/demo_no_human.py     # 人不在场：自主收敛与诚实失败
+python demos/demo_feedback.py     # 反馈通道：盲猜卡住 vs 带反馈收敛
+python demos/demo_deploy.py       # 真实话题（发布服务）+ 跨环境分支
+python demos/demo_skill_adapter.py # 真实 SKILL.md 适配：GitHub Actions 状态检查
+python converter/skillplus_convert.py --help # 通用 SKILL.md 一键转换器
+python converter/run_skill_bundle.py --help # 校验/执行转换后的 bundle
+python tests/test_defect_fixes.py # 三条正确性不变量回归
+python tests/test_hardening.py    # 工程加固回归
+python tests/test_mcp_surface.py  # MCP 工具面回归（需 pip install mcp）
+python demos/main_windows.py      # 真实 Windows（读进程表、真开浏览器）
+python demos/main_http.py         # HTTP 场景（httpbin.org，依赖外网）
 ```
 
 `main_windows.py` 会读取真实进程表并可能启动 Edge，但不会强杀浏览器；最后一轮通过一次性忽略已有进程来模拟“全新环境”。它仍会删除 `workspace/` 下的演示状态文件，不建议在有重要状态文件的目录中运行。
@@ -348,31 +348,34 @@ python run_skill_bundle.py converted/my_skill --execute --allow-execution
 
 | 文件 | 说明 |
 |---|---|
-| `ybkit.py` | 核心库（状态、条件、行为模块、感知/执行协议、指纹、命题、收束、加载器、编排器） |
-| `main.py` | 6 次运行演示入口（模拟世界） |
-| `main_windows.py` | 真实 Windows 演示 |
-| `main_http.py` | HTTP 场景演示 |
-| `mcp_server.py` | MCP 工具面：4 个工具，把行为模块交给 Agent 驱动 |
-| `mcp_adapter_demo.py` | MCP 演示用 adapter（模拟世界，模块级状态跨 run 保持） |
-| `demo_deploy.py` | 真实话题（发布服务）完整流程 + 跨环境分支迭代 |
-| `demo_bootstrap.py` | 冷启动：人在场三种方式归一演示 |
-| `demo_no_human.py` | 人不在场：Agent + 行为模块靠现实验证自主收敛（及诚实失败） |
-| `demo_feedback.py` | 反馈通道：盲猜卡住 vs 带反馈螺旋收敛 |
-| `test_defect_fixes.py` | 三条正确性不变量的回归测试（12 项） |
-| `test_hardening.py` | 工程加固回归测试（26 项） |
-| `test_mcp_surface.py` | MCP 工具面回归测试（52 项，需 `pip install mcp`） |
-| `test_regressions.py` | 本轮审查缺陷的回归测试（多动作验证、Abandoned、Loader、子 Skill、幂等性、Windows/HTTP 安全） |
-| `test_skill_adapter.py` | 真实 SKILL.md 适配、GitHub Actions Adapter 与端到端收敛测试 |
-| `skillplus_convert.py` | 通用 SKILL.md → Agent → YBSkill/Adapter bundle 一键转换 CLI |
-| `generic_cli_adapter.py` | 通用 CLI/JSON 感知与白名单执行 Adapter |
-| `command_line.py` | Windows/POSIX 命令行拆分，保留带空格路径与反斜杠 |
-| `run_skill_bundle.py` | 校验或显式执行转换后的 bundle |
-| `test_skillplus_convert.py` | 转换器、Hermes Drafter、占位符与 CLI 回归测试 |
-| `test_generic_cli_adapter.py` | 通用 Adapter 路径映射、白名单与资源固定测试 |
-| `test_run_skill_bundle.py` | bundle 校验与执行授权测试 |
-| `skillmd_compiler.py` | SKILL.md → YBSkill 的 Agent 编译桥 |
+| `ybkit/` | 核心包（`core.py` 状态、条件、行为模块、感知/执行协议、指纹、命题、收束、加载器、编排器） |
+| `demos/main.py` | 6 次运行演示入口（模拟世界） |
+| `demos/main_windows.py` | 真实 Windows 演示 |
+| `demos/main_http.py` | HTTP 场景演示 |
+| `yb_mcp/server.py` | MCP 工具面：4 个工具，把行为模块交给 Agent 驱动 |
+| `yb_mcp/adapter_demo.py` | MCP 演示用 adapter（模拟世界，模块级状态跨 run 保持） |
+| `demos/demo_deploy.py` | 真实话题（发布服务）完整流程 + 跨环境分支迭代 |
+| `demos/demo_bootstrap.py` | 冷启动：人在场三种方式归一演示 |
+| `demos/demo_no_human.py` | 人不在场：Agent + 行为模块靠现实验证自主收敛（及诚实失败） |
+| `demos/demo_feedback.py` | 反馈通道：盲猜卡住 vs 带反馈螺旋收敛 |
+| `tests/test_defect_fixes.py` | 三条正确性不变量的回归测试（12 项） |
+| `tests/test_hardening.py` | 工程加固回归测试（26 项） |
+| `tests/test_mcp_surface.py` | MCP 工具面回归测试（52 项，需 `pip install mcp`） |
+| `tests/test_regressions.py` | 本轮审查缺陷的回归测试（多动作验证、Abandoned、Loader、子 Skill、幂等性、Windows/HTTP 安全） |
+| `tests/test_skill_adapter.py` | 真实 SKILL.md 适配、GitHub Actions Adapter 与端到端收敛测试 |
+| `converter/skillplus_convert.py` | 通用 SKILL.md → Agent → YBSkill/Adapter bundle 一键转换 CLI |
+| `converter/generic_cli_adapter.py` | 通用 CLI/JSON 感知与白名单执行 Adapter |
+| `converter/command_line.py` | Windows/POSIX 命令行拆分，保留带空格路径与反斜杠 |
+| `converter/run_skill_bundle.py` | 校验或显式执行转换后的 bundle |
+| `tests/test_skillplus_convert.py` | 转换器、Hermes Drafter、占位符与 CLI 回归测试 |
+| `tests/test_generic_cli_adapter.py` | 通用 Adapter 路径映射、白名单与资源固定测试 |
+| `tests/test_run_skill_bundle.py` | bundle 校验与执行授权测试 |
+| `tests/test_ybkit_audit.py` | ybkit 深度审计回归（子 Skill 状态隔离、转义、reject、strict OR、指纹、守卫、分支去重） |
+| `tests/test_audit_fixes.py` | 转换器审计修复回归（JSON 提取、占位符、编译器校验） |
+| `tests/test_command_line.py` | 命令行拆分回归（Windows 带空格路径） |
+| `skillmd_compiler.py` | SKILL.md → YBSkill 的 Agent 编译桥（根目录，供 demos/ 引用） |
 | `adapters/github_actions.py` | GitHub Actions 只读感知/执行适配器 |
-| `demo_skill_adapter.py` | 市场 Skill 适配与 Agent/行为模块协作演示 |
+| `demos/demo_skill_adapter.py` | 市场 Skill 适配与 Agent/行为模块协作演示 |
 | `market_skills/github/` | Hermes GitHub Skill（MIT）的适配副本与 CI 排障参考 |
 | `skills/github_actions_status.json` | GitHub Actions 检查任务的第 0 代 YBSkill |
 | `requirements.txt` / `requirements-dev.txt` | MCP 运行依赖 / 测试依赖 |
