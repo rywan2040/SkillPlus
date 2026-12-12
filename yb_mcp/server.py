@@ -8,7 +8,7 @@ Agent 本身就是 LLM：框架跑到"该提出候选种子"或"该问人"那一
 决定它们到底会不会真的执行。换成 shell adapter 之前，先想清楚谁在写种子。
 
 用法:
-    python mcp_server.py --adapter adapter.py --workspace workspace
+    python yb_mcp/server.py --adapter adapter.py --workspace workspace
 
 adapter.py 需提供 build(workspace: Path) -> dict，至少返回
 {"perception": YBPerception, "execution": YBActionExecution}；

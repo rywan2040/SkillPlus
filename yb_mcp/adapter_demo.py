@@ -1,11 +1,11 @@
-"""mcp_server.py 的示例 adapter：极简"启动应用"领域。
+"""yb_mcp/server.py 的示例 adapter：极简"启动应用"领域。
 
 真实使用时换成你自己的领域：build() 返回的 perception / execution 决定
 "怎么观测现实"和"怎么执行动作"，其余（命题库、行为注册表、trace）由
-mcp_server.py 按 workspace 统一落盘。
+yb_mcp/server.py 按 workspace 统一落盘。
 
 用法:
-    python mcp_server.py --adapter mcp_adapter_demo.py --workspace workspace/mcp
+    python yb_mcp/server.py --adapter yb_mcp/adapter_demo.py --workspace workspace/mcp
 """
 
 import sys

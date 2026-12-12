@@ -1,6 +1,6 @@
 # SkillPlus — 行为模块 + 命题收敛框架
 
-Python 实现（`ybkit.py` 为唯一权威实现；Objective-C 文件已归档，仅保留出处）。架构领域无关：换 Perception / ActionExecution / Synthesizer 三个实现即可迁移到运维自愈、调试 agent、RPA、工单等任何领域。
+Python 实现（`ybkit/` 为唯一权威实现；Objective-C 文件已归档至 `archive/`，仅保留出处）。架构领域无关：换 Perception / ActionExecution / Synthesizer 三个实现即可迁移到运维自愈、调试 agent、RPA、工单等任何领域。
 
 ## 两个模块
 
@@ -23,11 +23,11 @@ Python 实现（`ybkit.py` 为唯一权威实现；Objective-C 文件已归档�
 | 只给指导，不给 Skill | `YBGuidanceCompiler` 先把指导编译成 skill 草稿，再加载 |
 | 两者都给 | 以 Skill 为主，指导不参与启动 |
 
-无论哪条路，产物都是**通过 `YBSkillLoader` 校验的 YBSkill**，后续行为模块的收敛/内化/分支迭代完全共用。`python demo_bootstrap.py` 演示三条入口归一。
+无论哪条路，产物都是**通过 `YBSkillLoader` 校验的 YBSkill**，后续行为模块的收敛/内化/分支迭代完全共用。`python demos/demo_bootstrap.py` 演示三条入口归一。
 
 编译本身由感知模块（LLM）承担：人给意图 + 提示，编译器起草第 0 代 skill 数据——这仍是"LLM 提供内容"，草稿必须过 loader 校验才进入流程。人退场后，仅在收束连续失败时经 `ClarificationSink` 补一个行为种子。
 
-**人不在场时正确性从哪来**：来自现实，不是人的认可。分工是——感知模块（Agent）负责 observe / execute / synthesize 候选种子（提供内容），行为模块负责 policy / verify / spawn / registry（提供形式与记忆），`verify()` 读的是感知模块从真实世界观测到的状态，是唯一裁判。`python demo_no_human.py` 关掉协作通道实证两种情况：LLM 候选里最终含正确答案 → 行为模块经现实验证内化 → 下次直接复用（`SP -> SP -> SP -> CV -> OK -> OK...`）；LLM 始终猜不出 → 全程挂起、verified 为 0，框架诚实失败而不假装成功。
+**人不在场时正确性从哪来**：来自现实，不是人的认可。分工是——感知模块（Agent）负责 observe / execute / synthesize 候选种子（提供内容），行为模块负责 policy / verify / spawn / registry（提供形式与记忆），`verify()` 读的是感知模块从真实世界观测到的状态，是唯一裁判。`python demos/demo_no_human.py` 关掉协作通道实证两种情况：LLM 候选里最终含正确答案 → 行为模块经现实验证内化 → 下次直接复用（`SP -> SP -> SP -> CV -> OK -> OK...`）；LLM 始终猜不出 → 全程挂起、verified 为 0，框架诚实失败而不假装成功。
 
 ## 反馈通道：让"幻觉"成为有方向的猜想
 
@@ -48,7 +48,7 @@ Python 实现（`ybkit.py` 为唯一权威实现；Objective-C 文件已归档�
 - 下一轮 `synthesize(p, state, behavior, feedback)` 拿到它：消费了反馈的感知模块会跳过已驳回方向，逐个逼近；不消费的三参数旧实现行为不变（向后兼容，靠签名检测自动回退）。
 - 协作路径给人的问题也附上 `feedback.summary()`——人补种子时同样看得到"已试过什么、错在哪"。
 
-`python demo_feedback.py` 用同一组候选对比：盲猜 Agent 4 轮全卡在第一个错误答案；带反馈 Agent 每轮排除已知错误，第 3 轮收敛。这就是"猜想 + 实证"与"随机试错"的分界。
+`python demos/demo_feedback.py` 用同一组候选对比：盲猜 Agent 4 轮全卡在第一个错误答案；带反馈 Agent 每轮排除已知错误，第 3 轮收敛。这就是"猜想 + 实证"与"随机试错"的分界。
 
 ## 核心思想
 
@@ -87,9 +87,9 @@ python -m pytest -q                             # 完整 pytest 套件
 也保留了脚本式回归入口：
 
 ```bash
-python test_defect_fixes.py
-python test_hardening.py
-python test_mcp_surface.py
+python tests/test_defect_fixes.py
+python tests/test_hardening.py
+python tests/test_mcp_surface.py
 ```
 
 ## 运行
@@ -127,10 +127,10 @@ python demos/main_http.py         # HTTP 场景（httpbin.org，依赖外网）
 
 ## 作为 MCP 工具给 Agent 用
 
-`mcp_server.py` 把行为模块暴露成 4 个 MCP 工具，Agent 直接当"感知模块"：框架跑到"该提种子"或"该问人"那一点就停下，把请求交回 Agent，Agent 回答后继续跑完。
+`yb_mcp/server.py` 把行为模块暴露成 4 个 MCP 工具，Agent 直接当"感知模块"：框架跑到"该提种子"或"该问人"那一点就停下，把请求交回 Agent，Agent 回答后继续跑完。
 
 ```bash
-python mcp_server.py --adapter mcp_adapter_demo.py --workspace workspace/mcp
+python yb_mcp/server.py --adapter yb_mcp/adapter_demo.py --workspace workspace/mcp
 ```
 
 | 工具 | 作用 |
@@ -196,7 +196,7 @@ python mcp_server.py --adapter mcp_adapter_demo.py --workspace workspace/mcp
 
 策略切换用**停滞计数**而非总尝试次数：本轮产生了新假设（feedback 增长）就继续自主探索，连续两轮没有新假设才切协作。这避免"基于新反馈的探索"被误判成撞墙——否则人不在场时会提前切断 LLM 的逐步逼近。
 
-`python test_defect_fixes.py` 是针对这三条不变量的回归测试（12 项）。
+`python tests/test_defect_fixes.py` 是针对这三条不变量的回归测试（12 项）。
 
 ### 工程加固（本轮一并修复）
 
@@ -209,9 +209,9 @@ python mcp_server.py --adapter mcp_adapter_demo.py --workspace workspace/mcp
 | 协作种子复制行为 | 人补种子时，若同一 intent 已有 verified 行为但没有可用分支，改为在该行为上 `grow_branch()`，不再注册第二个同 intent 行为；被 rejected 的兄弟分支保持 rejected |
 | Windows GBK 控制台中断 | `configure_utf8_output()` 统一重配 stdout/stderr，所有入口脚本已调用 |
 | CI 串行 demo 超时风险 | GitHub Actions 拆成独立步骤，设置 job/step `timeout-minutes`，只跑离线 demo + 回归测试（含 `test_mcp_surface.py`，需先 `pip install mcp`），不依赖真实浏览器/外网 |
-| Objective-C 原型脱节 | `main.m` / `YBSkillKit.m` / `YBSkillExecutor.m` 顶部标注 ARCHIVED PROTOTYPE；`ybkit.py` 是唯一权威实现 |
+| Objective-C 原型脱节 | `archive/main.m` / `archive/YBSkillKit.m` / `archive/YBSkillExecutor.m` 顶部标注 ARCHIVED PROTOTYPE；`ybkit/` 是唯一权威实现 |
 
-`python test_hardening.py` 覆盖上述加固点（26 项）。
+`python tests/test_hardening.py` 覆盖上述加固点（26 项）。
 
 ## 真实 Skill 适配案例：GitHub Actions 状态检查
 
@@ -226,13 +226,13 @@ SKILL.md → Agent/SkillMdGuidanceCompiler → YBSkill
 默认使用可控假 `gh`，无需网络：
 
 ```bash
-python demo_skill_adapter.py
+python demos/demo_skill_adapter.py
 ```
 
 连接真实 GitHub（需要已登录 `gh`）：
 
 ```bash
-python demo_skill_adapter.py --live --repo OWNER/REPO
+python demos/demo_skill_adapter.py --live --repo OWNER/REPO
 ```
 
 这个案例里，初始编译稿只写了 `gh run list --limit 1`，没有固定 `--repo` 也没有 JSON 输出，行为模块无法验证；Agent 根据现实错误补上 `--repo` 和 `--json`，行为模块验证通过后内化。第三轮不再需要 Agent 提种子，直接由 `verified` 行为指挥。
@@ -248,22 +248,22 @@ python demo_skill_adapter.py --live --repo OWNER/REPO
 
 ## 通用一键转换器
 
-`skillplus_convert.py` 把任意 `SKILL.md` 或 Skill 目录交给 Agent 编译成 YBSkill，自动补齐 `fallback_order`，通过 `YBSkillLoader` 校验后输出一个可移植 bundle：
+`converter/skillplus_convert.py` 把任意 `SKILL.md` 或 Skill 目录交给 Agent 编译成 YBSkill，自动补齐 `fallback_order`，通过 `YBSkillLoader` 校验后输出一个可移植 bundle：
 
 ```bash
 # 单个 SKILL.md
-python skillplus_convert.py path/to/SKILL.md --out converted/my_skill
+python converter/skillplus_convert.py path/to/SKILL.md --out converted/my_skill
 
 # Skill 目录：把 references/*.md 一起交给 Agent
-python skillplus_convert.py path/to/skill-dir --include-references --out converted/my_skill
+python converter/skillplus_convert.py path/to/skill-dir --include-references --out converted/my_skill
 
 # 复杂 Skill：把 bundled scripts 也交给 Agent（单文件 50KB，总计 200KB 上限）
-python skillplus_convert.py path/to/skill-dir \
+python converter/skillplus_convert.py path/to/skill-dir \
   --include-references --include-scripts \
   --out converted/my_skill
 
 # Agent 不知道目标资源时，用显式占位符；转换时替换
-python skillplus_convert.py path/to/SKILL.md \
+python converter/skillplus_convert.py path/to/SKILL.md \
   --out converted/my_skill \
   --set OWNER/REPO=rywan2040/SkillPlus
 ```
