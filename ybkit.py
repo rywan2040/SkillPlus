@@ -233,7 +233,7 @@ def _record_seed_rejection(p, state, seed: dict[str, Any], note: str) -> None:
         verify_expr=str(seed.get("verify_expr") or ""),
         failure_kind=YBFailureKind.SEED_REJECTED,
         source_path=str(seed.get("source_path") or "seed"),
-        observation=state.snapshot(),
+        observation=state.snapshot() if state is not None else {},
         note=note,
     ))
 
@@ -254,7 +254,12 @@ def _guard_from_state(
         return "true"
     excluded = set(exclude or ())
     parts: list[str] = []
-    for k, v in state.snapshot().items():
+    # Prefer stable types (str, int) over volatile floats (confidence scores).
+    items = sorted(
+        state.snapshot().items(),
+        key=lambda kv: 0 if isinstance(kv[1], (str, int)) and not isinstance(kv[1], bool) else 1,
+    )
+    for k, v in items:
         if k in excluded or isinstance(v, bool) or v is None:
             continue
         if isinstance(v, (int, float)):
@@ -836,8 +841,9 @@ class YBContextFingerprint:
                    isinstance(b, (int, float)) and not isinstance(b, bool):
                     scale = max(1.0, abs(a), abs(b))
                     acc += 1.0 - min(1.0, abs(a - b) / scale)
-                else:
-                    acc += 1.0 if a == b else 0.0
+                elif type(a) is type(b) and a == b:
+                    acc += 1.0
+                # else: type mismatch — score 0, consistent with _eval_atom
             score += 0.40 * (acc / len(keys))
         sa, sb = set(self._tried), set(other._tried)
         uni = sa | sb
@@ -1505,23 +1511,31 @@ class YBSeedBehavior(YBBehavior):
             status=_seed_status(seed),
             source_path=_seed_text(seed, "source_path", f"branch:{self.intent}:{branch_no}"),
         )
+        # Content dedup: re-proposing the same variant must not pile up duplicates.
+        key = _branch_key(br)
+        if any(_branch_key(existing) == key for existing in self.branches):
+            return next(b for b in self.branches if _branch_key(b) == key)
         self.branches.append(br)
         self._reads |= _keys_in_expression(env_expr) | _keys_in_expression(verify_expr)
         return br
 
 
 def _branch_key(br: "YBBehaviorBranch") -> tuple:
-    """Content identity of a branch.
+    """Content identity of a branch (name excluded — auto-generated, not content).
 
     Two behaviors sharing (intent, source_path) can still carry different
     variants, so registry merges compare branches by content — re-proposing the
-    same variant must not pile up duplicates.
+    same variant must not pile up duplicates.  Name is excluded because it is
+    auto-generated (variant-N) and not part of the semantic content.
     """
     return (
-        br.name,
         json.dumps(br.action.params, sort_keys=True, ensure_ascii=False),
         br.verify_expr,
         br.env_guard.expression,
+        br.action.kind,
+        br.action.pre_condition.expression,
+        br.action.timeout,
+        br.action.poll_interval,
     )
 
 
@@ -2073,13 +2087,23 @@ class YBCollaborativeConvergence(YBConvergenceStrategy):
         )
         seed = self._sink.ask(q, p.identifier)
         if isinstance(seed, tuple):  # legacy (answer, kind)
-            answer, kind = seed
+            try:
+                answer, kind = seed
+            except (TypeError, ValueError):
+                _record_seed_rejection(p, None, {"source_path": "seed"},
+                                       "seed tuple is not (answer, kind)")
+                return False, None, None
             seed = {
                 "kind": kind,
                 "action_params": {"command": answer},
                 "verify_expr": behavior.verify_expression() or "true",
             }
         if not seed:
+            return False, None, None
+        if not isinstance(seed, dict):
+            # A bare string is not a behavior seed — record the rejection.
+            _record_seed_rejection(p, None, {"source_path": "seed"},
+                                   f"seed must be a dict, got {type(seed).__name__}")
             return False, None, None
 
         state, _ = perception.observe()

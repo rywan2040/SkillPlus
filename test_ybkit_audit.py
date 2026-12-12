@@ -23,6 +23,9 @@ from ybkit import (
     YBSkillExecutor,
     YBPerception,
     YBActionExecution,
+    YBContextFingerprint,
+    _guard_from_state,
+    YBOpenProposition,
     YBRunOutcome,
     YBSkillErrorType,
 )
@@ -204,3 +207,66 @@ def test_strict_mode_skips_missing_key_when_or_satisfiable():
     assert cond.evaluate(state) is True
     # Strict: should also be True (the expression IS satisfiable)
     assert cond.evaluate(state, strict=True) is True
+
+
+# ---------------------------------------------------------------------------
+# Round 2 audit: fingerprint, guard, grow_branch, collaborative seed
+# ---------------------------------------------------------------------------
+
+def test_similarity_to_rejects_cross_type_bool_int():
+    """bool True and int 1 must not be treated as the same state value."""
+    fp1 = YBContextFingerprint("g", {"k": True})
+    fp2 = YBContextFingerprint("g", {"k": 1})
+    # Same goal + same key but different types → state score should be 0.
+    # Total: 0.40 (goal) + 0.00 (state) + 0.20 (tried, empty) = 0.60
+    # But state mismatch should reduce it below 0.80 (full match).
+    score = fp1.similarity_to(fp2)
+    assert score < 0.80, f"cross-type bool/int should not fully match, got {score}"
+
+
+def test_guard_from_state_prefers_stable_over_volatile_float():
+    """Guard should prefer str/int keys over float confidence scores."""
+    state = YBSkillState()
+    state.set_number("chrome_icon_confidence", 0.40)
+    state._values["hostname"] = "prod"
+    guard = _guard_from_state(state, exclude=set(), max_keys=1)
+    # hostname (str) should be selected first, not chrome_icon_confidence (float)
+    assert "hostname" in guard
+    assert "chrome_icon_confidence" not in guard
+
+
+def test_grow_branch_dedup_same_content():
+    """Growing the same variant twice must not create duplicate branches."""
+    from ybkit import YBSeedBehavior
+
+    behavior = YBSeedBehavior(intent="test", source_path="test", reads=set())
+    seed = {
+        "action_params": {"command": "echo hi"},
+        "verify_expr": "ok == true",
+        "env_guard": "true",
+    }
+    br1 = behavior.grow_branch(seed)
+    br2 = behavior.grow_branch(seed)
+    assert br1 is br2, "same content seed should return the same branch"
+    assert len(behavior.branches) == 1, "no duplicate branches"
+
+
+def test_collaborative_rejects_non_dict_seed(tmp_path: Path):
+    """Collaborative convergence must not crash on non-dict seed."""
+
+    class _BadSeedSink:
+        def ask(self, question, proposition_id):
+            return "echo hi"  # bare string, not a dict
+
+    store = YBFilePropositionStore(tmp_path / "props3.ndjson")
+    p = YBOpenProposition(
+        identifier="test-pid",
+        fingerprint=YBContextFingerprint("goal", {}),
+    )
+    collab = YBCollaborativeConvergence(_BadSeedSink())
+    behavior = YBSkillBehavior(YBSkill(name="t", goal="g"))
+
+    # Should return (False, None, None), not raise AttributeError
+    result = collab.attempt_converge(p, _NoopExecution(), _ScriptedPerception([{}]),
+                                    behavior)
+    assert result[0] is False
