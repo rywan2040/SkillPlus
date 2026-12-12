@@ -59,6 +59,12 @@ jobs:
         timeout-minutes: 2
         run: python demo_skill_adapter.py > skill_adapter.log
 
+      - name: Converter CLI smoke
+        timeout-minutes: 1
+        run: |
+          python skillplus_convert.py --help > converter-help.log
+          python run_skill_bundle.py --help > bundle-runner-help.log
+
       - name: Fresh clone smoke test
         timeout-minutes: 3
         run: |
@@ -68,7 +74,9 @@ jobs:
           python -m compileall -q .
           python main.py > clone-main.log
           python demo_skill_adapter.py > clone-skill-adapter.log
-          python -m pytest -q test_regressions.py test_skill_adapter.py
+          python skillplus_convert.py --help > clone-converter-help.log
+          python run_skill_bundle.py --help > clone-bundle-runner-help.log
+          python -m pytest -q test_regressions.py test_skill_adapter.py test_skillplus_convert.py test_generic_cli_adapter.py test_run_skill_bundle.py test_command_line.py
 
       - name: Show proposition index
         run: cat workspace/propositions.ndjson

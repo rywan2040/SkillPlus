@@ -101,6 +101,8 @@ python demo_no_human.py     # 人不在场：自主收敛与诚实失败
 python demo_feedback.py     # 反馈通道：盲猜卡住 vs 带反馈收敛
 python demo_deploy.py       # 真实话题（发布服务）+ 跨环境分支
 python demo_skill_adapter.py # 真实 SKILL.md 适配：GitHub Actions 状态检查
+python skillplus_convert.py --help # 通用 SKILL.md 一键转换器
+python run_skill_bundle.py --help # 校验/执行转换后的 bundle
 python test_defect_fixes.py # 三条正确性不变量回归
 python test_hardening.py    # 工程加固回归
 python test_mcp_surface.py  # MCP 工具面回归（需 pip install mcp）
@@ -244,6 +246,55 @@ python demo_skill_adapter.py --live --repo OWNER/REPO
 - `demo_skill_adapter.py`：端到端协作演示
 - `test_skill_adapter.py`：编译器、适配器和收敛流程回归测试
 
+## 通用一键转换器
+
+`skillplus_convert.py` 把任意 `SKILL.md` 或 Skill 目录交给 Agent 编译成 YBSkill，自动补齐 `fallback_order`，通过 `YBSkillLoader` 校验后输出一个可移植 bundle：
+
+```bash
+# 单个 SKILL.md
+python skillplus_convert.py path/to/SKILL.md --out converted/my_skill
+
+# Skill 目录：把 references/*.md 一起交给 Agent
+python skillplus_convert.py path/to/skill-dir --include-references --out converted/my_skill
+
+# Agent 不知道目标资源时，用显式占位符；转换时替换
+python skillplus_convert.py path/to/SKILL.md \
+  --out converted/my_skill \
+  --set OWNER/REPO=rywan2040/SkillPlus
+```
+
+产物：
+
+```text
+converted/my_skill/
+  bundle.json       # 完整 bundle（版本、来源、skill、adapter、说明）
+  skill.json        # 校验后的 YBSkill
+  adapter.json      # 通用 CLI/JSON Adapter 契约；无安全通用 Adapter 时不生成
+  README.md         # 校验与执行命令
+```
+
+只校验、不执行：
+
+```bash
+python run_skill_bundle.py converted/my_skill
+```
+
+显式允许后执行一次：
+
+```bash
+python run_skill_bundle.py converted/my_skill --execute --allow-execution
+```
+
+通用 Adapter 的安全边界：
+
+- `observe_command` 是固定 argv，必须输出 JSON；
+- 动作命令必须命中 `allowed_prefixes` 白名单；
+- 配置了 `resource_flag/resource_value` 时，动作必须固定到同一资源；
+- 从不使用 shell，`--execute` 还需要额外的 `--allow-execution`；
+- 不是所有 Skill 都能安全映射成 CLI/JSON Adapter；此时 Agent 返回 `adapter: null` 并说明原因，转换器不会伪造可执行能力。
+
+默认 Drafter 使用非交互 Hermes CLI。MSIX 安装若受 WindowsApps 的 `CreateProcess`/DLL ACL 限制，会在当前 Hermes profile 的 `cache/scratch/` 下一次性暂存 Python、依赖和最小 UTF-8 bootstrap；普通安装直接使用 `hermes`。也可用 `--drafter-command "your-agent --mode json"` 指定其他 Agent，提示词通过 stdin 传入。
+
 ## YBSkill 是什么
 
 `YBSkill` 是**纯数据**（一份 JSON 配置）：
@@ -294,6 +345,13 @@ python demo_skill_adapter.py --live --repo OWNER/REPO
 | `test_mcp_surface.py` | MCP 工具面回归测试（52 项，需 `pip install mcp`） |
 | `test_regressions.py` | 本轮审查缺陷的回归测试（多动作验证、Abandoned、Loader、子 Skill、幂等性、Windows/HTTP 安全） |
 | `test_skill_adapter.py` | 真实 SKILL.md 适配、GitHub Actions Adapter 与端到端收敛测试 |
+| `skillplus_convert.py` | 通用 SKILL.md → Agent → YBSkill/Adapter bundle 一键转换 CLI |
+| `generic_cli_adapter.py` | 通用 CLI/JSON 感知与白名单执行 Adapter |
+| `command_line.py` | Windows/POSIX 命令行拆分，保留带空格路径与反斜杠 |
+| `run_skill_bundle.py` | 校验或显式执行转换后的 bundle |
+| `test_skillplus_convert.py` | 转换器、Hermes Drafter、占位符与 CLI 回归测试 |
+| `test_generic_cli_adapter.py` | 通用 Adapter 路径映射、白名单与资源固定测试 |
+| `test_run_skill_bundle.py` | bundle 校验与执行授权测试 |
 | `skillmd_compiler.py` | SKILL.md → YBSkill 的 Agent 编译桥 |
 | `adapters/github_actions.py` | GitHub Actions 只读感知/执行适配器 |
 | `demo_skill_adapter.py` | 市场 Skill 适配与 Agent/行为模块协作演示 |

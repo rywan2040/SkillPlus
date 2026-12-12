@@ -1,0 +1,144 @@
+"""Tests for the generic read-only CLI/JSON adapter."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+
+from generic_cli_adapter import build_cli_json_adapter
+from ybkit import YBSkillAction, YBSkillState
+
+
+def test_cli_json_perception_maps_nested_paths_defaults_and_exists():
+    spec = {
+        "kind": "cli_json",
+        "observe_command": ["demo", "status"],
+        "state_map": {
+            "ok": {"path": "$.items[0].ok"},
+            "count": {"path": "$.count"},
+            "missing": {"path": "$.missing", "default": "fallback"},
+            "found": {"path": "$.items[0]", "exists": True},
+        },
+        "allowed_prefixes": [["demo", "check"]],
+    }
+    calls = []
+
+    def runner(args, timeout, env=None):
+        calls.append(args)
+        return subprocess.CompletedProcess(
+            args,
+            0,
+            stdout=json.dumps({"items": [{"ok": True}], "count": 2}),
+            stderr="",
+        )
+
+    components = build_cli_json_adapter(spec, runner=runner)
+    state, error = components["perception"].observe()
+
+    assert error is None
+    assert state.get("ok") is True
+    assert state.get("count") == 2
+    assert state.get("missing") == "fallback"
+    assert state.get("found") is True
+    assert calls == [["demo", "status"]]
+
+
+def test_cli_json_execution_rejects_wrong_resource_before_network():
+    spec = {
+        "kind": "cli_json",
+        "observe_command": ["demo", "status", "--repo", "owner/target"],
+        "state_map": {"ok": {"path": "$.ok"}},
+        "allowed_prefixes": [["demo", "check"]],
+        "resource_flag": "--repo",
+        "resource_value": "owner/target",
+    }
+    calls = []
+
+    def runner(args, timeout, env=None):
+        calls.append(args)
+        return subprocess.CompletedProcess(args, 0, stdout='{"ok": true}', stderr="")
+
+    components = build_cli_json_adapter(spec, runner=runner)
+    action = YBSkillAction(
+        name="check",
+        kind="shell",
+        params={"command": "demo check --repo other/private"},
+    )
+
+    ok, error = components["execution"].execute(action, YBSkillState())
+
+    assert ok is False
+    assert error is not None and "resource" in str(error)
+    assert calls == []
+
+
+def test_cli_json_execution_rejects_equals_form_resource_override():
+    spec = {
+        "kind": "cli_json",
+        "observe_command": ["demo", "status", "--repo", "owner/target"],
+        "state_map": {"ok": {"path": "$.ok"}},
+        "allowed_prefixes": [["demo", "check"]],
+        "resource_flag": "--repo",
+        "resource_value": "owner/target",
+    }
+    calls = []
+
+    def runner(args, timeout, env=None):
+        calls.append(args)
+        return subprocess.CompletedProcess(args, 0, stdout="ok", stderr="")
+
+    components = build_cli_json_adapter(spec, runner=runner)
+    action = YBSkillAction(
+        name="check",
+        kind="shell",
+        params={"command": "demo check --repo owner/target --repo=other/private"},
+    )
+
+    ok, error = components["execution"].execute(action, YBSkillState())
+
+    assert ok is False
+    assert error is not None and "resource" in str(error)
+    assert calls == []
+
+
+def test_cli_json_execution_rejects_non_allowlisted_command_before_network():
+    spec = {
+        "kind": "cli_json",
+        "observe_command": ["demo", "status"],
+        "state_map": {"ok": {"path": "$.ok"}},
+        "allowed_prefixes": [["demo", "check"]],
+    }
+    calls = []
+
+    def runner(args, timeout, env=None):
+        calls.append(args)
+        return subprocess.CompletedProcess(args, 0, stdout='{"ok": true}', stderr="")
+
+    components = build_cli_json_adapter(spec, runner=runner)
+    action = YBSkillAction(name="bad", kind="shell", params={"command": "demo delete"})
+
+    ok, error = components["execution"].execute(action, YBSkillState())
+
+    assert ok is False
+    assert error is not None and "allowlist" in str(error)
+    assert calls == []
+
+
+def test_cli_json_execution_accepts_human_readable_action_output():
+    spec = {
+        "kind": "cli_json",
+        "observe_command": ["demo", "status"],
+        "state_map": {"ok": {"path": "$.ok"}},
+        "allowed_prefixes": [["demo", "check"]],
+    }
+
+    def runner(args, timeout, env=None):
+        return subprocess.CompletedProcess(args, 0, stdout="check completed\n", stderr="")
+
+    components = build_cli_json_adapter(spec, runner=runner)
+    action = YBSkillAction(name="check", kind="shell", params={"command": "demo check"})
+
+    ok, error = components["execution"].execute(action, YBSkillState())
+
+    assert ok is True
+    assert error is None
