@@ -114,7 +114,7 @@ python demos/main_http.py         # HTTP 场景（httpbin.org，依赖外网）
 
 入口脚本统一调用 `configure_utf8_output()`，Windows GBK 控制台不会因中文日志编码中断。`YBShellActionExecution` 默认按平台选择 `cmd /c` 或 `sh -c`，也可注入 `shell=[...]`。
 
-`main.py` 输出 6 次运行的生命周期：
+`demos/main.py` 输出 6 次运行的生命周期：
 
 1. 无指挥：旧动作模板全失败 → 挂起为未闭合命题
 2. 相似召回：LLM 提候选种子 → spawn 成 provisional → 现实检验失败 → rejected
@@ -123,7 +123,7 @@ python demos/main_http.py         # HTTP 场景（httpbin.org，依赖外网）
 5. 切协作：人补一个正确行为种子 → 现实验证通过 → verified 内化（Converged）
 6. 世界重置、命题已收束 → verified 子行为的 policy 自己命中 → Succeeded（不问人、不用旧模板）
 
-`main.py` 末尾还跑 `demo_branching()`，演示**子行为分支迭代**：同一 intent"登录 GitHub"，家庭 PC（`env_profile=1`）长出 `bitwarden_autofill` 分支，公司 PC（`env_profile=2`）在原有行为上 `grow` 出 `hardware_key` 分支；再次回家庭 PC 时 `policy()` 按 env_guard 直接选中已验证分支（confidence 0.88），不重新 synthesize、不问人。
+`demos/main.py` 末尾还跑 `demo_branching()`，演示**子行为分支迭代**：同一 intent"登录 GitHub"，家庭 PC（`env_profile=1`）长出 `bitwarden_autofill` 分支，公司 PC（`env_profile=2`）在原有行为上 `grow` 出 `hardware_key` 分支；再次回家庭 PC 时 `policy()` 按 env_guard 直接选中已验证分支（confidence 0.88），不重新 synthesize、不问人。
 
 ## 作为 MCP 工具给 Agent 用
 
@@ -281,13 +281,13 @@ converted/my_skill/
 只校验、不执行：
 
 ```bash
-python run_skill_bundle.py converted/my_skill
+python converter/run_skill_bundle.py converted/my_skill
 ```
 
 显式允许后执行一次：
 
 ```bash
-python run_skill_bundle.py converted/my_skill --execute --allow-execution
+python converter/run_skill_bundle.py converted/my_skill --execute --allow-execution
 ```
 
 通用 Adapter 的安全边界：
@@ -379,7 +379,7 @@ python run_skill_bundle.py converted/my_skill --execute --allow-execution
 | `market_skills/github/` | Hermes GitHub Skill（MIT）的适配副本与 CI 排障参考 |
 | `skills/github_actions_status.json` | GitHub Actions 检查任务的第 0 代 YBSkill |
 | `requirements.txt` / `requirements-dev.txt` | MCP 运行依赖 / 测试依赖 |
-| `main.m` / `YBSkillKit.m` / `YBSkillExecutor.m` | 已归档的 Objective-C 原型，仅保留出处；不再维护 |
+| `archive/main.m` / `archive/YBSkillKit.m` / `archive/YBSkillExecutor.m` | 已归档的 Objective-C 原型，仅保留出处；不再维护 |
 | `deploy_service.json` | 发布服务 skill 配置示例 |
 | `open_browser.json` | 技能配置示例 |
 | `workspace/` | 运行产物：`propositions.ndjson`（命题）、`behaviors.ndjson`（行为池）、`trace.ndjson`（轨迹，无锁）、`runs.json`（MCP run 句柄与排队种子），前两者与 `runs.json` 各带一个 `.lock` |
