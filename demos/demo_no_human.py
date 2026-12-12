@@ -165,7 +165,7 @@ def run_guardrail_case():
         if p.exists():
             p.unlink()
 
-    world = ServiceWorld(correct="start svc --mode=daemon")
+    world = ServiceWorld(correct_cmd="start svc --mode=daemon")
     store = YBFilePropositionStore(WORKSPACE / "nohum_prop_C.ndjson")
     trace = YBTraceLog(WORKSPACE / "nohum_trace_C.ndjson")
     registry = YBBehaviorRegistry()
