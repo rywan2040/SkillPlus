@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from converter.generic_cli_adapter import build_cli_json_adapter
 from converter.skillplus_convert import (

@@ -11,8 +11,13 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 from typing import Any, Callable
+
+# Ensure root is on sys.path so `from converter.command_line import` works
+# when this script is run directly (python converter/skillplus_convert.py).
+sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from converter.command_line import split_command
 from ybkit import YBSkillLoader, _keys_in_expression, configure_utf8_output

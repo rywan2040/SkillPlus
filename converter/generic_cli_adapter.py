@@ -10,7 +10,11 @@ from __future__ import annotations
 import json
 import re
 import subprocess
+import sys
+from pathlib import Path
 from typing import Callable
+
+sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from converter.command_line import split_command
 from ybkit import YBActionExecution, YBPerception, YBSkillState
