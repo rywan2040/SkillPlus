@@ -69,10 +69,10 @@ jobs:
           python demos/demo_skill_adapter.py > clone-skill-adapter.log
           python converter/skillplus_convert.py --help > clone-converter-help.log
           python converter/run_skill_bundle.py --help > clone-bundle-runner-help.log
-          python -m pytest -q tests/test_regressions.py tests/test_skill_adapter.py tests/test_skillplus_convert.py tests/test_generic_cli_adapter.py tests/test_run_skill_bundle.py tests/test_command_line.py tests/test_guardrails_scripts.py
+          python -m pytest -q tests/core/test_regressions.py tests/integration/test_skill_adapter.py tests/converter
 
       - name: Show proposition index
-        run: cat workspace/propositions.ndjson
+        run: cat workspace/demos/main/propositions.ndjson
 
       - name: Show execution trace
-        run: cat workspace/trace.ndjson
+        run: cat workspace/demos/main/trace.ndjson

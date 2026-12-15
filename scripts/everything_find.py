@@ -64,20 +64,21 @@ def search_rg(query: str) -> dict:
                 "error": str(exc)}
 
 
-def main():
+def main() -> int:
     query = sys.argv[1] if len(sys.argv) > 1 else ""
     if not query:
         print(json.dumps({"results": [], "source": "none", "latency_ms": 0,
                           "error": "no query provided"}))
-        return
+        return 2
     es_result = search_es(query)
     if es_result["results"]:
         print(json.dumps(es_result, ensure_ascii=False))
-        return
+        return 0
     # Fallback to scoped ripgrep
     rg_result = search_rg(query)
     print(json.dumps(rg_result, ensure_ascii=False))
+    return 1 if rg_result.get("error") else 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

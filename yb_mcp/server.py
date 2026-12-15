@@ -33,6 +33,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 import anyio
 from mcp.server.fastmcp import FastMCP
 
+from ybkit.subskills import build_sub_skill_provider as _build_sub_skill_provider
 from ybkit import (
     YBAutonomousConvergence, YBBehaviorRegistry, YBBehaviorSynthesizer,
     YBCondition, YBClarificationSink, YBCollaborativeConvergence,
@@ -86,25 +87,24 @@ def _write_json_atomic(path: Path, data: Any) -> None:
             tmp.unlink()
 
 
-def _load_runs() -> dict[str, dict[str, Any]]:
-    path = _CTX["runs_path"]
-    if not path.exists():
-        return {}
+def _load_runs(path: Path | None = None) -> dict[str, dict[str, Any]]:
+    """Only a missing table is empty. Never silently discard unreadable runs."""
+    if path is None:
+        path = _CTX["runs_path"]
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-    except (json.JSONDecodeError, OSError):
+    except FileNotFoundError:
         return {}
+    if not isinstance(data, dict):
+        raise ValueError(f"Invalid run table: {path}")
     runs: dict[str, dict[str, Any]] = {}
-    if isinstance(data, dict):
-        for rid, row in data.items():
-            if not isinstance(row, dict) or not isinstance(row.get("skill_json"), str):
-                continue
-            seeds = row.get("seeds")
-            runs[rid] = {
-                "id": rid,
-                "skill_json": row["skill_json"],
-                "seeds": [s for s in seeds if isinstance(s, dict)] if isinstance(seeds, list) else [],
-            }
+    for rid, row in data.items():
+        if not isinstance(row, dict) or not isinstance(row.get("skill_json"), str):
+            raise ValueError(f"Invalid run {rid!r} in {path}")
+        seeds = row.get("seeds", [])
+        if not isinstance(seeds, list) or not all(isinstance(s, dict) for s in seeds):
+            raise ValueError(f"Invalid seeds for run {rid!r} in {path}")
+        runs[rid] = {"id": rid, "skill_json": row["skill_json"], "seeds": seeds}
     return runs
 
 
@@ -249,6 +249,7 @@ class AgentSink(YBClarificationSink):
 
 
 def _init(adapter_path: str, workspace: str) -> None:
+    from ybkit.workspace import Workspace
     ws = Path(workspace)
     ws.mkdir(parents=True, exist_ok=True)
     spec = importlib.util.spec_from_file_location("yb_adapter", adapter_path)
@@ -264,15 +265,16 @@ def _init(adapter_path: str, workspace: str) -> None:
     if missing:
         raise SystemExit(f"adapter 缺少必需的键: {missing}")
 
-    _CTX["workspace"] = ws
-    _CTX["perception"] = built["perception"]
-    _CTX["execution"] = built["execution"]
-    _CTX["store"] = YBFilePropositionStore(ws / "propositions.ndjson")
-    _CTX["registry"] = YBBehaviorRegistry(ws / "behaviors.ndjson")
-    _CTX["trace"] = YBTraceLog(ws / "trace.ndjson")
-    _CTX["trace_path"] = ws / "trace.ndjson"
-    _CTX["runs_path"] = ws / "runs.json"
-    _RUNS.update(_load_runs())
+    paths = Workspace.open(ws)
+    with _LOCK:
+        # Stage the whole context before switching workspaces.
+        runs = _load_runs(paths.runs)
+        _CTX.update(workspace=ws, perception=built["perception"], execution=built["execution"],
+                    store=YBFilePropositionStore(paths.propositions),
+                    registry=YBBehaviorRegistry(paths.behaviors),
+                    trace=YBTraceLog(paths.trace), trace_path=paths.trace, runs_path=paths.runs)
+        _RUNS.clear()
+        _RUNS.update(runs)
 
 
 def _run_once(run: dict[str, Any]) -> dict[str, Any]:
@@ -295,6 +297,12 @@ def _run_once(run: dict[str, Any]) -> dict[str, Any]:
         _CTX["registry"], scheduler, _CTX["trace"],
     )
     try:
+        sub_skill_provider = _build_sub_skill_provider(_CTX["workspace"] / "sub_skills")
+        # Resolve every declared child (and descendants) before execution so a
+        # missing/invalid child cannot be silently skipped by the executor.
+        for sub_skill_name in skill.sub_skills:
+            sub_skill_provider(sub_skill_name)
+        executor.set_sub_skill_provider(sub_skill_provider)
         with _stdout_to_stderr():
             outcome, failure, pid = executor.run_skill(skill)
     except NeedSeed as e:
@@ -392,7 +400,13 @@ def _do_inspect(goal: str) -> dict[str, Any]:
         trace: list[dict[str, Any]] = []
         path = _CTX["trace_path"]
         if path.exists():
-            for line in path.read_text(encoding="utf-8").splitlines()[-TRACE_TAIL:]:
+            # NDJSON uses LF as its record separator. splitlines() would also
+            # split legal U+2028/U+2029 characters inside serialized strings.
+            lines = [
+                line for line in path.read_text(encoding="utf-8").split("\n")
+                if line.strip()
+            ]
+            for line in lines[-TRACE_TAIL:]:
                 try:
                     trace.append(json.loads(line))
                 except json.JSONDecodeError:

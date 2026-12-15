@@ -1,17 +1,19 @@
 # SkillPlus — 行为模块 + 命题收敛框架
 
-Python 实现（`ybkit/` 为唯一权威实现；Objective-C 文件已归档至 `archive/`，仅保留出处）。架构领域无关：换 Perception / ActionExecution / Synthesizer 三个实现即可迁移到运维自愈、调试 agent、RPA、工单等任何领域。
+Python 实现（`ybkit/` 为唯一权威实现；Objective-C 文件已归档至 `archive/objc/`，仅保留出处）。架构领域无关：换 Perception / ActionExecution / Synthesizer 三个实现即可迁移到运维自愈、调试 agent、RPA、工单等任何领域。
+
+从 [文件夹结构说明书](文件夹结构说明书.md) 查找模块、入口和测试。演化层的设计、边界和里程碑见 [5W2H 设计](docs/evolution.md)。跨会话开发从 [续接记录](HANDOFF.md) 开始。
 
 ## 两个模块
 
-框架遵循"感知模块 + 行为模块"的双模块结构：
+框架由 AI模型 与行为模块协作完成任务。
 
 | 模块 | 由谁承担 | 职责 |
 |---|---|---|
-| **感知模块** | LLM agent（Hermes / WorkBuddy / Claude Code）或脚本 | 读世界（observe）、执行动作（execute）、用 LLM 提出候选种子（synthesize） |
+| **AI模型** | LLM agent（Hermes / WorkBuddy / Claude Code）或脚本 | 读世界（observe）、执行动作（execute）、用 LLM 提出候选种子（synthesize） |
 | **行为模块** | `YBBehavior` 及其子类 | 决定"做什么"（policy）、判断"怎么算成功"（verify）、持有"怎么把种子变成子行为"的元规则（spawn） |
 
-**要点**：LLM 只提供内容，行为模块决定形式。感知模块 `synthesize()` 返回的是**候选种子（dict）**，不是行为；种子经行为模块的 `spawn()` 才编译成子行为。
+**要点**：LLM 只提供内容，行为模块决定形式。AI模型 `synthesize()` 返回的是**候选种子（dict）**，不是行为；种子经行为模块的 `spawn()` 才编译成子行为。
 
 ## 冷启动：人在场的三种方式
 
@@ -25,9 +27,9 @@ Python 实现（`ybkit/` 为唯一权威实现；Objective-C 文件已归档至 
 
 无论哪条路，产物都是**通过 `YBSkillLoader` 校验的 YBSkill**，后续行为模块的收敛/内化/分支迭代完全共用。`python demos/demo_bootstrap.py` 演示三条入口归一。
 
-编译本身由感知模块（LLM）承担：人给意图 + 提示，编译器起草第 0 代 skill 数据——这仍是"LLM 提供内容"，草稿必须过 loader 校验才进入流程。人退场后，仅在收束连续失败时经 `ClarificationSink` 补一个行为种子。
+编译本身由AI模型（LLM）承担：人给意图 + 提示，编译器起草第 0 代 skill 数据——这仍是"LLM 提供内容"，草稿必须过 loader 校验才进入流程。人退场后，仅在收束连续失败时经 `ClarificationSink` 补一个行为种子。
 
-**人不在场时正确性从哪来**：来自现实，不是人的认可。分工是——感知模块（Agent）负责 observe / execute / synthesize 候选种子（提供内容），行为模块负责 policy / verify / spawn / registry（提供形式与记忆），`verify()` 读的是感知模块从真实世界观测到的状态，是唯一裁判。`python demos/demo_no_human.py` 关掉协作通道实证两种情况：LLM 候选里最终含正确答案 → 行为模块经现实验证内化 → 下次直接复用（`SP -> SP -> SP -> CV -> OK -> OK...`）；LLM 始终猜不出 → 全程挂起、verified 为 0，框架诚实失败而不假装成功。
+**人不在场时正确性从哪来**：来自现实，不是人的认可。分工是——AI模型（Agent）负责 observe / execute / synthesize 候选种子（提供内容），行为模块负责 policy / verify / spawn / registry（提供形式与记忆），`verify()` 读的是AI模型从真实世界观测到的状态，是唯一裁判。`python demos/demo_no_human.py` 关掉协作通道实证两种情况：LLM 候选里最终含正确答案 → 行为模块经现实验证内化 → 下次直接复用（`SP -> SP -> SP -> CV -> OK -> OK...`）；LLM 始终猜不出 → 全程挂起、verified 为 0，框架诚实失败而不假装成功。
 
 ## 反馈通道：让"幻觉"成为有方向的猜想
 
@@ -45,7 +47,7 @@ Python 实现（`ybkit/` 为唯一权威实现；Objective-C 文件已归档至 
 
 - 每轮收束里，凡验证失败的假设都写入 `p.feedback`（按动作签名去重——同一个错误撞两次只算一条教训）；被行为模块拒绝、没能编译成行为的种子同样记一条（`seed_rejected`，注明拒绝原因），成功的假设不污染反馈。
 - feedback **挂在命题上**，随 `propositions.ndjson` 持久化，下次同类场景召回命题时自动带回历史。
-- 下一轮 `synthesize(p, state, behavior, feedback)` 拿到它：消费了反馈的感知模块会跳过已驳回方向，逐个逼近；不消费的三参数旧实现行为不变（向后兼容，靠签名检测自动回退）。
+- 下一轮 `synthesize(p, state, behavior, feedback)` 拿到它：消费了反馈的AI模型会跳过已驳回方向，逐个逼近；不消费的三参数旧实现行为不变（向后兼容，靠签名检测自动回退）。
 - 协作路径给人的问题也附上 `feedback.summary()`——人补种子时同样看得到"已试过什么、错在哪"。
 
 `python demos/demo_feedback.py` 用同一组候选对比：盲猜 Agent 4 轮全卡在第一个错误答案；带反馈 Agent 每轮排除已知错误，第 3 轮收敛。这就是"猜想 + 实证"与"随机试错"的分界。
@@ -54,13 +56,13 @@ Python 实现（`ybkit/` 为唯一权威实现；Objective-C 文件已归档至 
 
 ```
 尝试 → 失败 → 挂起为「未闭合命题」（带场景指纹）
-→ 相似场景路过时召回 → 感知模块提种子 + 行为模块 spawn 成 provisional 子行为
+→ 相似场景路过时召回 → AI模型提种子 + 行为模块 spawn 成 provisional 子行为
 → 现实执行 + verify 判据检验
      ├─ 通过 → verified，收束命题，内化为高置信行为
      └─ 失败 → recorded 为 feedback（写回命题，含失败类型+观测）
               → rejected，置信度衰减，等下次召回再试
 → 再遇同类场景召回该命题：
-     ├─ 把累积 feedback 交给下一轮 synthesize → 感知模块跳过已驳回方向（FEEDBACK 通道）
+     ├─ 把累积 feedback 交给下一轮 synthesize → AI模型跳过已驳回方向（FEEDBACK 通道）
      ├─ 命中的环境有 verified 分支 → 直接接管，不再问人
      ├─ 未确认(rejected/provisional)子行为 → 召回来重新验证（RECALL 通道）
      └─ 新环境（没有任何分支匹配）→ 在原有行为上 grow 一个新分支（ITERATION）
@@ -104,14 +106,14 @@ python demos/demo_skill_adapter.py # 真实 SKILL.md 适配：GitHub Actions 状
 python converter/skillplus_convert.py --help # 通用 SKILL.md 一键转换器
 python converter/run_skill_bundle.py --help # 校验/执行转换后的 bundle
 python tests/test_defect_fixes.py # 三条正确性不变量回归
-python tests/test_guardrails_scripts.py # 执行护栏 + 脚本产物回归
+python -m pytest -q tests/test_guardrails_scripts.py # 执行护栏 + 脚本产物回归
 python tests/test_hardening.py    # 工程加固回归
 python tests/test_mcp_surface.py  # MCP 工具面回归（需 pip install mcp）
 python demos/main_windows.py      # 真实 Windows（读进程表、真开浏览器）
 python demos/main_http.py         # HTTP 场景（httpbin.org，依赖外网）
 ```
 
-`main_windows.py` 会读取真实进程表并可能启动 Edge，但不会强杀浏览器；最后一轮通过一次性忽略已有进程来模拟“全新环境”。它仍会删除 `workspace/` 下的演示状态文件，不建议在有重要状态文件的目录中运行。
+`main_windows.py` 会读取真实进程表并可能启动 Edge，但不会强杀浏览器；最后一轮通过一次性忽略已有进程来模拟“全新环境”。`main.py`、`main_http.py` 和 `main_windows.py` 分别把状态放在 workspace 根目录下的 `demos/main/`、`demos/http/` 和 `demos/windows/`（`main.py` 的分支演示位于 `demos/main/branching/`），只清理各自目录中的演示文件，不会删除 MCP 默认 `workspace/` 中的数据。默认 workspace 根目录为 `workspace/`；三者都支持 `--workspace PATH` 指定 workspace 根目录，状态仍写入其下对应的 `demos/<演示名>/` 子目录。MCP 默认 workspace 数据与 demos 状态由此隔离。
 
 入口脚本统一调用 `configure_utf8_output()`，Windows GBK 控制台不会因中文日志编码中断。`YBShellActionExecution` 默认按平台选择 `cmd /c` 或 `sh -c`，也可注入 `shell=[...]`。
 
@@ -128,7 +130,7 @@ python demos/main_http.py         # HTTP 场景（httpbin.org，依赖外网）
 
 ## 作为 MCP 工具给 Agent 用
 
-`yb_mcp/server.py` 把行为模块暴露成 4 个 MCP 工具，Agent 直接当"感知模块"：框架跑到"该提种子"或"该问人"那一点就停下，把请求交回 Agent，Agent 回答后继续跑完。
+`yb_mcp/server.py` 把行为模块暴露成 4 个 MCP 工具，Agent 承担 AI模型 的职责：框架跑到"该提种子"或"该问人"那一点就停下，把请求交回 Agent，Agent 回答后继续跑完。
 
 ```bash
 python yb_mcp/server.py --adapter yb_mcp/adapter_demo.py --workspace workspace/mcp
@@ -146,7 +148,7 @@ python yb_mcp/server.py --adapter yb_mcp/adapter_demo.py --workspace workspace/m
 - `status=need_seed` 时返回 `channel`（`autonomous` / `collaborative`）、命题快照、观测状态和 `seed_contract`；Agent 用 `yb_propose_seed` 回答，没用上的种子会留到下一轮（`unused_seeds`）。
 - 种子必须同时带动作参数（`action_params`，或 `command` / `answer`）和 `verify_expr`。类型不对、表达式语法错、`status` 自称 `verified`/`rejected` 都会在工具边界被拒，不会写进注册表；被行为模块拒绝的种子记一条 `seed_rejected` 反馈。
 - **安全边界就是 adapter**：skill 和种子里的动作参数都由 Agent 提供，adapter 决定它们到底会不会真的执行。换成 shell adapter 之前，先想清楚谁在写种子。
-- 每个 workspace 落盘 `propositions.ndjson` / `behaviors.ndjson` / `trace.ndjson` / `runs.json`（run 句柄与排队种子）。四者的写入保证并不相同：
+- 新工作区按 [数据规范](docs/data.md) 写入 `memory/propositions.ndjson`、`memory/behaviors.ndjson`、`logs/trace.ndjson` 和 `sessions/runs.json`。已有平铺目录保留原路径。各文件的写入保证如下。
   - `propositions.ndjson` / `behaviors.ndjson`：线程锁 + 进程文件锁串行化，`os.replace` 原子替换，且每次变更前先重载磁盘。
   - `runs.json`：`_save_runs()` 用进程文件锁包住原子替换，但**不重载再写**——两个进程共用一个 workspace 时是后写者覆盖先写者（与 `YBBehaviorRegistry` 的约束一致）。
   - `trace.ndjson`：`YBTraceLog.append` 是纯追加写，既没有锁也没有原子替换；进程内由工具的 `_LOCK` 串行，跨进程会交错。
@@ -157,15 +159,15 @@ python yb_mcp/server.py --adapter yb_mcp/adapter_demo.py --workspace workspace/m
 
 | 组件 | 职责 |
 |---|---|
-| `YBSkillState` | 键值状态，感知写入，条件读取 |
+| `YBSkillState` | 键值状态，观测器写入，条件读取 |
 | `YBCondition` | 表达式求值：`== / != / >= / <= / > / <`，支持 `&&` `||`；构造期校验语法，缺失键进 `unknown_keys` / `missing_keys()`，`strict=True` 直接抛错 |
 | `YBPerception` | 协议：怎么读世界 |
 | `YBActionExecution` | 协议：怎么执行动作 |
-| `YBProcessPerception` | 平台感知进程表（POSIX `ps` / Windows `tasklist`）；探测失败返回错误，不再当成"没在运行" |
+| `YBProcessPerception` | 按平台查询进程表（POSIX `ps` / Windows `tasklist`）；探测失败返回错误，不再当成"没在运行" |
 | `YBScreenshotPerception` | 截图 → recognizer；`capture` 是必填参数，旧的单参数写法在构造期直接抛 `TypeError`（原先是把空字节喂给识别器） |
 | `YBMouseActionExecution` | 必须注入 `click(x, y, double)`；未注入时返回失败，而不是打印一行假装点过 |
 | `YBClarificationSink` | 协议：向人/外部请求一个**行为种子** |
-| `YBBehaviorSynthesizer` | 协议：感知模块（LLM）提出候选种子（dict 列表）；可选 `feedback` 参数接收实证反馈 |
+| `YBBehaviorSynthesizer` | 协议：AI模型（LLM）提出候选种子（dict 列表）；可选 `feedback` 参数接收实证反馈 |
 | `YBFeedbackItem` | 一条被驳回的假设：动作 + 判据 + 失败类型 + 观测 |
 | `YBSynthesisFeedback` | 命题累积的实证反馈，`rejected_commands()` / `summary()` 供下一轮 synthesize 消费；随命题持久化 |
 | `YBBehavior` | 行为基类：policy + verify + spawn（元规则） |
@@ -177,7 +179,7 @@ python yb_mcp/server.py --adapter yb_mcp/adapter_demo.py --workspace workspace/m
 | `YBOpenProposition` | 未闭合命题：失败后挂起，带指纹、置信度和累积的 `feedback` 实证反馈 |
 | `YBFilePropositionStore` | ndjson 命题存储：相似度 ≥ 0.50 才召回，置信度只排序；线程锁 + 进程文件锁 + 原子替换，跨实例自动重载 |
 | `YBConvergenceScheduler` | 收束调度：连续两轮停滞 → 切协作；`max_attempts` 到顶标 Abandoned |
-| `YBSkillExecutor` | 编排器：感知 → 召回 → 收束 → policy 候选 → 执行 → 轮询 verify → 穷尽挂起 |
+| `YBSkillExecutor` | 编排器：观测 → 召回 → 收束 → policy 候选 → 执行 → 轮询 verify → 穷尽挂起 |
 
 ## 子行为生命周期
 
@@ -210,7 +212,7 @@ python yb_mcp/server.py --adapter yb_mcp/adapter_demo.py --workspace workspace/m
 | 协作种子复制行为 | 人补种子时，若同一 intent 已有 verified 行为但没有可用分支，改为在该行为上 `grow_branch()`，不再注册第二个同 intent 行为；被 rejected 的兄弟分支保持 rejected |
 | Windows GBK 控制台中断 | `configure_utf8_output()` 统一重配 stdout/stderr，所有入口脚本已调用 |
 | CI 串行 demo 超时风险 | GitHub Actions 拆成独立步骤，设置 job/step `timeout-minutes`，只跑离线 demo + 回归测试（含 `test_mcp_surface.py`，需先 `pip install mcp`），不依赖真实浏览器/外网 |
-| Objective-C 原型脱节 | `archive/main.m` / `archive/YBSkillKit.m` / `archive/YBSkillExecutor.m` 顶部标注 ARCHIVED PROTOTYPE；`ybkit/` 是唯一权威实现 |
+| Objective-C 原型脱节 | `archive/objc/main.m` / `archive/objc/YBSkillKit.m` / `archive/objc/YBSkillExecutor.m` 顶部标注 ARCHIVED PROTOTYPE；`ybkit/` 是唯一权威实现 |
 
 `python tests/test_hardening.py` 覆盖上述加固点（26 项）。
 
@@ -240,8 +242,8 @@ python demos/demo_skill_adapter.py --live --repo OWNER/REPO
 
 关键文件：
 
-- `skillmd_compiler.py`：SKILL.md 与 YBSkill 之间的 Agent 编译桥
-- `adapters/github_actions.py`：只读 `gh run list` 的感知/执行适配器
+- `converter/skillmd_compiler.py`：SKILL.md 与 YBSkill 之间的 Agent 编译桥
+- `adapters/github_actions.py`：只读 `gh run list` 的观测/执行适配器
 - `market_skills/github/`：真实来源 Skill 的适配副本
 - `skills/github_actions_status.json`：编译后的第 0 代 YBSkill
 - `demo_skill_adapter.py`：端到端协作演示
@@ -277,7 +279,11 @@ converted/my_skill/
   skill.json        # 校验后的 YBSkill
   adapter.json      # 通用 CLI/JSON Adapter 契约；无安全通用 Adapter 时不生成
   README.md         # 校验与执行命令
+  sub_skills/       # 可选；skill.sub_skills 引用的子技能 JSON
+    <name>.json
 ```
+
+子技能文件按 `skill.sub_skills` 中的名称解析：bundle 执行时放在 `bundle/sub_skills/<name>.json`，MCP 模式放在 `workspace/sub_skills/<name>.json`。名称必须是简单文件名（不能包含 `/` 或 `\\`）；缺少、无效或形成循环引用的子技能会报错并阻止执行。
 
 只校验、不执行：
 
@@ -324,7 +330,7 @@ python converter/run_skill_bundle.py converted/my_skill --execute --allow-execut
 
 ## 脚本作为一等收敛产物
 
-收敛产物不只有 YBSkill JSON，还有 `tool-script`——一个能跑的脚本，与 YBSkill 同批收敛。action `kind: "script"` + `params: {"script": "name"}`，adapter 的 `scripts` 字典映射名称到脚本路径。executor 调用时框架强制超时 + 要求 stdout JSON。示例：`scripts/everything_find.py`（es.exe 查询 + JSON 契约 + 100ms 预算 + ripgrep 回退）。
+收敛产物不只有 YBSkill JSON，还有 `tool-script`——一个能跑的脚本，与 YBSkill 同批收敛。action `kind: "script"` + `params: {"script": "name"}`，adapter 的 `scripts` 字典映射名称到脚本路径。可选的 `params.args` **必须是字符串数组**，按原顺序作为脚本的 positional `argv` 追加到解释器和脚本路径之后；不要把它写成单个命令字符串、对象或混入数字/布尔值，框架不会经过 shell 做字符串拆分或展开。示例：`{"kind": "script", "params": {"script": "pwrun", "args": ["inventory", "--config", "playwright.config.ts", "--json"]}}`。executor 调用时框架强制超时、要求进程正常退出并要求 stdout 为 JSON 对象。示例脚本：`scripts/everything_find.py`（es.exe 查询 + JSON 契约 + 100ms 预算 + ripgrep 回退）。
 
 ## YBSkill 是什么
 
@@ -351,7 +357,7 @@ python converter/run_skill_bundle.py converted/my_skill --execute --allow-execut
 
 只需换三个实现：
 
-1. **感知**：怎么读世界（日志/指标 → 传感器/API）
+1. **观测**：怎么读世界（日志/指标 → 传感器/API）
 2. **断言**：行为模块的 `verify()` 怎么定义成功（健康检查 / 测试通过 / 数据正确）
 3. **指纹**：怎么算相似（告警签名 / 错误堆栈 / 意图聚类）
 
@@ -359,42 +365,4 @@ python converter/run_skill_bundle.py converted/my_skill --execute --allow-execut
 
 ## 文件
 
-| 文件 | 说明 |
-|---|---|
-| `ybkit/` | 核心包（`core.py` 状态、条件、行为模块、感知/执行协议、指纹、命题、收束、加载器、编排器） |
-| `demos/main.py` | 6 次运行演示入口（模拟世界） |
-| `demos/main_windows.py` | 真实 Windows 演示 |
-| `demos/main_http.py` | HTTP 场景演示 |
-| `yb_mcp/server.py` | MCP 工具面：4 个工具，把行为模块交给 Agent 驱动 |
-| `yb_mcp/adapter_demo.py` | MCP 演示用 adapter（模拟世界，模块级状态跨 run 保持） |
-| `demos/demo_deploy.py` | 真实话题（发布服务）完整流程 + 跨环境分支迭代 |
-| `demos/demo_bootstrap.py` | 冷启动：人在场三种方式归一演示 |
-| `demos/demo_no_human.py` | 人不在场：Agent + 行为模块靠现实验证自主收敛（及诚实失败） |
-| `demos/demo_feedback.py` | 反馈通道：盲猜卡住 vs 带反馈螺旋收敛 |
-| `tests/test_defect_fixes.py` | 三条正确性不变量的回归测试（12 项） |
-| `tests/test_hardening.py` | 工程加固回归测试（26 项） |
-| `tests/test_mcp_surface.py` | MCP 工具面回归测试（52 项，需 `pip install mcp`） |
-| `tests/test_regressions.py` | 本轮审查缺陷的回归测试（多动作验证、Abandoned、Loader、子 Skill、幂等性、Windows/HTTP 安全） |
-| `tests/test_skill_adapter.py` | 真实 SKILL.md 适配、GitHub Actions Adapter 与端到端收敛测试 |
-| `converter/skillplus_convert.py` | 通用 SKILL.md → Agent → YBSkill/Adapter bundle 一键转换 CLI |
-| `converter/generic_cli_adapter.py` | 通用 CLI/JSON 感知与白名单执行 Adapter |
-| `converter/command_line.py` | Windows/POSIX 命令行拆分，保留带空格路径与反斜杠 |
-| `converter/run_skill_bundle.py` | 校验或显式执行转换后的 bundle |
-| `tests/test_skillplus_convert.py` | 转换器、Hermes Drafter、占位符与 CLI 回归测试 |
-| `tests/test_generic_cli_adapter.py` | 通用 Adapter 路径映射、白名单与资源固定测试 |
-| `tests/test_run_skill_bundle.py` | bundle 校验与执行授权测试 |
-| `tests/test_ybkit_audit.py` | ybkit 深度审计回归（子 Skill 状态隔离、转义、reject、strict OR、指纹、守卫、分支去重） |
-| `tests/test_audit_fixes.py` | 转换器审计修复回归（JSON 提取、占位符、编译器校验） |
-| `tests/test_command_line.py` | 命令行拆分回归（Windows 带空格路径） |
-| `skillmd_compiler.py` | SKILL.md → YBSkill 的 Agent 编译桥（根目录，供 demos/ 引用） |
-| `adapters/github_actions.py` | GitHub Actions 只读感知/执行适配器 |
-| `demos/demo_skill_adapter.py` | 市场 Skill 适配与 Agent/行为模块协作演示 |
-| `market_skills/github/` | Hermes GitHub Skill（MIT）的适配副本与 CI 排障参考 |
-| `skills/github_actions_status.json` | GitHub Actions 检查任务的第 0 代 YBSkill |
-| `requirements.txt` / `requirements-dev.txt` | MCP 运行依赖 / 测试依赖 |
-| `archive/main.m` / `archive/YBSkillKit.m` / `archive/YBSkillExecutor.m` | 已归档的 Objective-C 原型，仅保留出处；不再维护 |
-| `scripts/everything_find.py` | everything-find 示例脚本：es.exe 查询 + JSON 契约 + 100ms 预算 + ripgrep 回退 |
-| `tests/test_guardrails_scripts.py` | 执行护栏 + 脚本产物回归测试 |
-| `deploy_service.json` | 发布服务 skill 配置示例 |
-| `open_browser.json` | 技能配置示例 |
-| `workspace/` | 运行产物：`propositions.ndjson`（命题）、`behaviors.ndjson`（行为池）、`trace.ndjson`（轨迹，无锁）、`runs.json`（MCP run 句柄与排队种子），前两者与 `runs.json` 各带一个 `.lock` |
+[文件夹结构说明书](文件夹结构说明书.md) 集中维护目录树、模块职责、常用文件位置及迁移规则。技能示例统一存放在 [skills/](skills/)，演化层测试可用 `python -m pytest -q tests/evolution` 单独运行。

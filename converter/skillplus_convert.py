@@ -20,6 +20,7 @@ from typing import Any, Callable
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from converter.command_line import split_command
+from converter.generic_cli_adapter import validate_json_path
 from ybkit import YBSkillLoader, _keys_in_expression, configure_utf8_output
 
 
@@ -32,20 +33,20 @@ class ConversionError(RuntimeError):
 
 def _json_object_at(text: str, start: int) -> dict[str, Any] | None:
     depth = 0
-    in_string: str | None = None  # None, '"', or "'"
+    in_string = False
     escaped = False
     for index in range(start, len(text)):
         char = text[index]
-        if in_string is not None:
+        if in_string:
             if escaped:
                 escaped = False
             elif char == "\\":
                 escaped = True
-            elif char == in_string:
-                in_string = None
+            elif char == '"':
+                in_string = False
             continue
-        if char in ('"', "'"):
-            in_string = char
+        if char == '"':
+            in_string = True
         elif char == "{":
             depth += 1
         elif char == "}":
@@ -63,25 +64,27 @@ def extract_json_object(text: str) -> dict[str, Any]:
     """Extract the first complete JSON object from Agent output.
 
     Hermes may append a `session_id:` footer or wrap the answer in a Markdown
-    code fence, so callers cannot assume stdout is pure JSON.  Single-quoted
-    strings (common in prose) are tracked so a ``{...}`` inside them is not
-    mistaken for the draft.
+    code fence, so callers cannot assume stdout is pure JSON. JSON strings use
+    double quotes; treating apostrophes in ordinary prose as quote delimiters
+    can otherwise hide the actual object that follows.
     """
     if not isinstance(text, str) or not text.strip():
         raise ConversionError("Agent returned empty output")
-    in_string: str | None = None
+    quote = None
     escaped = False
     for index, char in enumerate(text):
-        if in_string is not None:
+        if quote:
             if escaped:
                 escaped = False
             elif char == "\\":
                 escaped = True
-            elif char == in_string:
-                in_string = None
+            elif char == quote:
+                quote = None
             continue
+        if char == "'" and index and text[index - 1].isalnum():
+            continue  # contractions and possessives in prose
         if char in ('"', "'"):
-            in_string = char
+            quote = char
             continue
         if char == "{":
             value = _json_object_at(text, index)
@@ -117,8 +120,10 @@ def _validate_adapter(adapter: Any) -> dict[str, Any] | None:
     for key, rule in state_map.items():
         if not isinstance(key, str) or not key or not isinstance(rule, dict):
             raise ConversionError("adapter.state_map entries must be named objects")
-        if not isinstance(rule.get("path"), str) or not rule["path"].startswith("$"):
-            raise ConversionError(f"adapter.state_map.{key}.path must start with '$'")
+        try:
+            validate_json_path(rule.get("path"))
+        except ValueError as exc:
+            raise ConversionError(f"adapter.state_map.{key}.path is invalid: {exc}") from exc
     prefixes = adapter.get("allowed_prefixes")
     if not isinstance(prefixes, list) or not prefixes:
         raise ConversionError("adapter.allowed_prefixes must be a non-empty list")
@@ -315,11 +320,11 @@ def convert_skill_md(
         f"Adapter: `{adapter['kind'] if adapter else 'none'}`\n\n"
         "Validate the bundle:\n\n"
         "```bash\n"
-        f"python run_skill_bundle.py \"{output_path}\"\n"
+         f"python converter/run_skill_bundle.py \"{output_path}\"\n"
         "```\n\n"
         "Execute once (explicit opt-in):\n\n"
         "```bash\n"
-        f"python run_skill_bundle.py \"{output_path}\" --execute --allow-execution\n"
+         f"python converter/run_skill_bundle.py \"{output_path}\" --execute --allow-execution\n"
         "```\n"
     )
     if notes:
@@ -525,9 +530,11 @@ Rules:
   Literals are `true`, `false`, numbers, or quoted strings. Never use `null`,
   arrays, function calls, or Python expressions.
 - `adapter.observe_command` must emit JSON on stdout; action commands may emit human-readable output.
-- Script actions: use `kind: "script"` with `params: {{"script": "name"}}`. The adapter's
-  `scripts` dict maps name → script path. The framework enforces timeout + requires
-  stdout JSON. Scripts are first-class convergence products alongside YBSkill.
+- Script actions: use `kind: "script"` with `params: {{"script": "name", "args": ["arg1", "arg2"]}}`.
+  `script` names an entry in the adapter's `scripts` mapping; optional `args` must be
+  a string array and are passed as positional argv values to the script. Nonzero exit
+  status fails the action even if stdout is JSON. Successful scripts must emit a JSON
+  object on stdout. Scripts are first-class convergence products alongside YBSkill.
 - If a documented command uses a nonzero exit code to signal an analyzed result
   (for example a report containing failed tests), set `observe_allow_nonzero`
   and/or `execution_allow_nonzero` to true. JSON is still required for observation.

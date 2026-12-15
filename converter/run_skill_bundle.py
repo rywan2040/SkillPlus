@@ -15,6 +15,7 @@ from converter.skillplus_convert import (
     _validate_adapter,
     validate_skill_adapter_consistency,
 )
+from ybkit.subskills import build_sub_skill_provider
 from ybkit import (
     YBAutonomousConvergence,
     YBBehaviorRegistry,
@@ -34,7 +35,7 @@ class NoHumanSink(YBClarificationSink):
         return None
 
 
-def load_bundle(path: str | Path) -> dict:
+def _prepare_bundle(path: str | Path):
     root = Path(path)
     bundle_path = root / "bundle.json" if root.is_dir() else root
     try:
@@ -51,7 +52,20 @@ def load_bundle(path: str | Path) -> dict:
         validate_skill_adapter_consistency(skill, adapter)
     except ConversionError as exc:
         raise ValueError(str(exc)) from exc
-    return bundle
+    provider = build_sub_skill_provider(
+        bundle_path.parent / "sub_skills",
+        lambda child: validate_skill_adapter_consistency(child, adapter),
+    )
+    try:
+        for name in skill.sub_skills:
+            provider(name)
+    except (ConversionError, ValueError) as exc:
+        raise ValueError(f"Sub-skill validation failed: {exc}") from exc
+    return bundle, skill, provider
+
+
+def load_bundle(path: str | Path) -> dict:
+    return _prepare_bundle(path)[0]
 
 
 def run_bundle(
@@ -63,7 +77,7 @@ def run_bundle(
     runner=None,
 ) -> int:
     try:
-        bundle = load_bundle(path)
+        bundle, skill, sub_skill_provider = _prepare_bundle(path)
     except ValueError as exc:
         print(f"Bundle validation failed: {exc}")
         return 1
@@ -82,14 +96,16 @@ def run_bundle(
         return 2
 
     root = Path(path)
+    bundle_root = root if root.is_dir() else root.parent
     workspace = Path(workspace) if workspace else (
-        root / "workspace" if root.is_dir() else root.parent / "workspace"
+        bundle_root / "workspace"
     )
-    workspace.mkdir(parents=True, exist_ok=True)
+    from ybkit.workspace import Workspace
+    paths = Workspace.open(workspace)
     components = build_cli_json_adapter(bundle["adapter"], runner=runner)
-    store = YBFilePropositionStore(workspace / "propositions.ndjson")
-    registry = YBBehaviorRegistry(workspace / "behaviors.ndjson")
-    trace = YBTraceLog(workspace / "trace.ndjson")
+    store = YBFilePropositionStore(paths.propositions)
+    registry = YBBehaviorRegistry(paths.behaviors)
+    trace = YBTraceLog(paths.trace)
     scheduler = YBConvergenceScheduler(
         YBAutonomousConvergence(registry=registry),
         YBCollaborativeConvergence(NoHumanSink()),
@@ -105,11 +121,12 @@ def run_bundle(
         convergence=scheduler,
         trace=trace,
     )
-    skill, error = YBSkillLoader().load_from_json(json.dumps(skill_data, ensure_ascii=False))
-    if skill is None:
-        print(f"Bundle validation failed: {error}")
+    executor.set_sub_skill_provider(sub_skill_provider)
+    try:
+        outcome, failure, proposition_id = executor.run_skill(skill)
+    except Exception as exc:
+        print(f"Execution failed: {type(exc).__name__}: {exc}")
         return 1
-    outcome, failure, proposition_id = executor.run_skill(skill)
     print(f"Outcome: {outcome}")
     if failure is not None:
         print(f"Failure: {failure.type}")

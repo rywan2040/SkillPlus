@@ -48,6 +48,105 @@ def _executor(tmp_path: Path, perception: YBPerception, execution: YBActionExecu
     return YBSkillExecutor(perception, execution, store, registry, scheduler, trace), store
 
 
+def test_condition_rejects_json_boolean_and_preserves_string_false():
+    """A JSON boolean must be rejected, not coerced to the default ``true``."""
+    with pytest.raises(TypeError):
+        YBCondition(False)
+    with pytest.raises(TypeError):
+        YBCondition(True)
+
+    assert YBCondition("false").evaluate(YBSkillState()) is False
+    assert YBCondition("true").evaluate(YBSkillState()) is True
+
+
+@pytest.mark.parametrize("literal", [False, True, None])
+def test_skill_loader_rejects_non_string_pre_and_post_conditions(literal):
+    payload = {
+        "name": "typed-conditions",
+        "actions": [{
+            "name": "action",
+            "pre": literal,
+            "post": "true",
+        }],
+        "fallback_order": ["action"],
+    }
+    skill, error = YBSkillLoader().load_from_json(json.dumps(payload))
+    assert skill is None
+    assert error and "pre" in error
+
+    payload["actions"][0]["pre"] = "true"
+    payload["actions"][0]["post"] = literal
+    skill, error = YBSkillLoader().load_from_json(json.dumps(payload))
+    assert skill is None
+    assert error and "post" in error
+
+
+def test_autonomous_convergence_does_not_execute_false_precondition():
+    state = YBSkillState()
+    calls: list[str] = []
+
+    class Perception(YBPerception):
+        def observe(self):
+            return state, None
+
+    class Execution(YBActionExecution):
+        def execute(self, action, state):
+            calls.append(action.name)
+            return True, None
+
+    action = YBSkillAction(
+        name="blocked",
+        pre_condition=YBCondition("false"),
+    )
+    skill = YBSkill(name="s", goal="goal", actions=[action], fallback_order=["blocked"])
+    proposition = YBOpenProposition(
+        identifier="pre-auto",
+        fingerprint=YBContextFingerprint("goal", state.snapshot()),
+    )
+
+    result = YBAutonomousConvergence().attempt_converge(
+        proposition, Execution(), Perception(), YBSkillBehavior(skill), None,
+    )
+
+    assert result[0] is False
+    assert calls == []
+
+
+def test_collaborative_convergence_does_not_execute_false_precondition():
+    state = YBSkillState()
+    calls: list[str] = []
+
+    class Sink(YBClarificationSink):
+        def ask(self, question, proposition_id):
+            return {
+                "action_params": {"command": "blocked"},
+                "verify_expr": "true",
+                "pre": "false",
+            }
+
+    class Perception(YBPerception):
+        def observe(self):
+            return state, None
+
+    class Execution(YBActionExecution):
+        def execute(self, action, state):
+            calls.append(action.name)
+            return True, None
+
+    proposition = YBOpenProposition(
+        identifier="pre-collab",
+        fingerprint=YBContextFingerprint("goal", state.snapshot()),
+    )
+    behavior = YBSkillBehavior(YBSkill(name="s", goal="goal"))
+
+    result = YBCollaborativeConvergence(Sink()).attempt_converge(
+        proposition, Execution(), Perception(), behavior,
+    )
+
+    assert result[0] is False
+    assert calls == []
+
+
 def test_convergence_verifies_the_executed_action_postcondition():
     skill = YBSkill(name="multi", goal="goal")
     skill.actions = [
@@ -82,6 +181,58 @@ def test_convergence_verifies_the_executed_action_postcondition():
     assert calls == ["B"]
     assert converged is False
     assert path is None
+
+
+@pytest.mark.parametrize("provider", [None, lambda name: None])
+def test_unresolved_child_blocks_parent(tmp_path, provider):
+    class Perception(YBPerception):
+        def observe(self):
+            return YBSkillState(), None
+
+    class Execution(YBActionExecution):
+        def execute(self, action, state):
+            pytest.fail("parent must not run")
+
+    skill = YBSkill(name="parent", goal="goal")
+    skill.sub_skills = ["missing"]
+    skill.actions = [YBSkillAction(name="a", params={}, post_condition=YBCondition("false"))]
+    skill.fallback_order = ["a"]
+    executor, _ = _executor(tmp_path, Perception(), Execution())
+    if provider is not None:
+        executor.set_sub_skill_provider(provider)
+    with pytest.raises(ValueError, match="missing"):
+        executor.run_skill(skill)
+
+
+def test_empty_state_reuses_failure_until_abandoned(tmp_path):
+    calls = []
+
+    class Perception(YBPerception):
+        def observe(self):
+            return YBSkillState(), None
+
+    class Execution(YBActionExecution):
+        def execute(self, action, state):
+            calls.append(action.name)
+            return False, RuntimeError("failed")
+
+    skill = YBSkill(name="s", goal="goal")
+    skill.actions = [YBSkillAction(name="a", params={}, post_condition=YBCondition("false"))]
+    skill.fallback_order = ["a"]
+    executor, store = _executor(tmp_path, Perception(), Execution())
+    _, _, pid = executor.run_skill(skill)
+    assert pid and calls
+    other = store.find_or_create_open(YBContextFingerprint("other", {}, ["a"]))
+    assert other.identifier != pid
+    for _ in range(5):
+        outcome, _, recalled = executor.run_skill(skill)
+        assert recalled == pid
+        if outcome == "Abandoned":
+            break
+    assert outcome == "Abandoned"
+    before = len(calls)
+    assert executor.run_skill(skill) == ("Abandoned", None, pid)
+    assert len(calls) == before
 
 
 def test_abandoned_proposition_is_not_recreated_or_executed_again(tmp_path: Path):

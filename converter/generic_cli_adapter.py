@@ -35,15 +35,27 @@ def _default_runner(args: list[str], timeout: float, env: dict | None = None) ->
     )
 
 
-def _parse_path(path: str, value):
+def validate_json_path(path: str) -> None:
+    """Reject paths outside the syntax understood by ``_parse_path``."""
     if not isinstance(path, str) or not path.startswith("$"):
         raise ValueError(f"JSON path must start with '$': {path!r}")
-    current = value
     index = 1
     while index < len(path):
         match = _PATH_TOKEN.match(path, index)
         if match is None:
             raise ValueError(f"unsupported JSON path: {path!r}")
+        index = match.end()
+
+
+def _parse_path(path: str, value):
+    # Validate the whole path before resolving it. Otherwise a missing early
+    # key could hide malformed syntax in a later segment.
+    validate_json_path(path)
+    current = value
+    index = 1
+    while index < len(path):
+        match = _PATH_TOKEN.match(path, index)
+        assert match is not None  # Guaranteed by validate_json_path above.
         key, array_index = match.groups()
         if key is not None:
             if not isinstance(current, dict) or key not in current:
@@ -112,7 +124,6 @@ class CliJsonExecution(YBActionExecution):
     def __init__(self, perception: CliJsonPerception, runner: Runner | None = None) -> None:
         self._perception = perception
         self._runner = runner or perception._runner
-        self._timed_out_actions: set[str] = set()
 
     def _fail(self, error: Exception):
         self._perception.last_error = str(error)
@@ -156,8 +167,6 @@ class CliJsonExecution(YBActionExecution):
         try:
             result = self._runner(args, timeout, self._perception._env)
         except subprocess.TimeoutExpired:
-            # Track retry-after-timeout: same action retried after timeout = defect
-            self._timed_out_actions.add(action.name)
             return self._fail(TimeoutError(
                 f"command timed out after {timeout}s: {command[:80]}"
             ))
@@ -169,14 +178,29 @@ class CliJsonExecution(YBActionExecution):
         return True, None
 
     def _execute_script(self, action) -> tuple[bool, Exception | None]:
-        """Execute a script action: resolve script:<name>, enforce timeout + JSON."""
+        """Execute a script action: resolve script:<name>, enforce timeout + JSON.
+
+        Script arguments are deliberately a small, explicit contract rather than
+        an arbitrary parameter-to-command conversion: ``params.args`` must be a
+        list of strings and becomes positional arguments to the Python script.
+        A script that exits non-zero is a failed action even when it happened to
+        print valid JSON; exit status is part of the execution contract.
+        """
         scripts = self._perception.spec.get("scripts", {})
-        script_name = action.params.get("script", "")
-        if not script_name:
+        if not isinstance(scripts, dict):
+            return self._fail(ValueError("adapter scripts must be an object mapping names to paths"))
+        params = action.params
+        if not isinstance(params, dict):
+            return self._fail(ValueError("script action params must be an object"))
+        script_name = params.get("script", "")
+        if not isinstance(script_name, str) or not script_name:
             return self._fail(ValueError("script action requires 'script' param"))
         script_path = scripts.get(script_name)
         if script_path is None:
             return self._fail(ValueError(f"unknown script: {script_name!r}"))
+        script_args = params.get("args", [])
+        if not isinstance(script_args, list) or any(not isinstance(arg, str) for arg in script_args):
+            return self._fail(ValueError("script action 'args' must be a list of strings"))
         script_file = Path(script_path)
         if not script_file.is_file():
             return self._fail(ValueError(f"script file not found: {script_path}"))
@@ -187,16 +211,19 @@ class CliJsonExecution(YBActionExecution):
             ))
         try:
             result = self._runner(
-                [sys.executable, str(script_file)],
+                [sys.executable, str(script_file), *script_args],
                 timeout, self._perception._env,
             )
         except subprocess.TimeoutExpired:
-            self._timed_out_actions.add(action.name)
             return self._fail(TimeoutError(
                 f"script timed out after {timeout}s: {script_name}"
             ))
         except Exception as exc:
             return self._fail(exc)
+        if result.returncode != 0:
+            return self._fail(RuntimeError(
+                (result.stderr or "").strip() or f"script exited {result.returncode}"
+            ))
         # Script stdout must be JSON (reuse observe contract)
         try:
             data = json.loads(result.stdout)

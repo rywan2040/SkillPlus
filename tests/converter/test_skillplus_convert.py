@@ -25,6 +25,15 @@ def test_extract_json_object_accepts_code_fence_and_footer():
     assert extract_json_object(text) == {"name": "demo", "goal": "check"}
 
 
+def test_extract_json_object_ignores_apostrophes_in_prose_before_json():
+    text = "Here's the JSON object: {\"name\": \"demo\"}"
+
+    assert extract_json_object(text) == {"name": "demo"}
+
+    text = "Here's the users' example: '{\"x\":1}' then {\"name\":\"real\"}"
+    assert extract_json_object(text) == {"name": "real"}
+
+
 def test_convert_skill_md_writes_validated_bundle(tmp_path: Path):
     source = tmp_path / "SKILL.md"
     source.write_text("# Demo Skill\nRun `demo check` and verify ok.", encoding="utf-8")
@@ -74,6 +83,22 @@ def test_convert_skill_md_writes_validated_bundle(tmp_path: Path):
     assert "demo_check" in (output / "README.md").read_text(encoding="utf-8")
 
 
+def test_convert_skill_md_readme_uses_existing_bundle_runner_path(tmp_path: Path):
+    source = tmp_path / "SKILL.md"
+    source.write_text("# Demo", encoding="utf-8")
+    output = tmp_path / "converted"
+
+    convert_skill_md(
+        source,
+        output,
+        drafter=lambda markdown, keys: {"skill": {"name": "demo", "actions": []}, "adapter": None},
+    )
+
+    readme = (output / "README.md").read_text(encoding="utf-8")
+    assert "python converter/run_skill_bundle.py" in readme
+    assert "python run_skill_bundle.py" not in readme
+
+
 def test_convert_skill_md_rejects_invalid_skill_before_writing(tmp_path: Path):
     source = tmp_path / "SKILL.md"
     source.write_text("# Broken", encoding="utf-8")
@@ -90,6 +115,29 @@ def test_convert_skill_md_rejects_invalid_skill_before_writing(tmp_path: Path):
         )
 
     assert not output.exists()
+
+
+@pytest.mark.parametrize("path", ["$.missing.", "$.missing[0]oops", "$.missing[", "$..bad"])
+def test_convert_skill_md_rejects_runtime_unparseable_json_paths(tmp_path: Path, path: str):
+    source = tmp_path / "SKILL.md"
+    source.write_text("# Demo", encoding="utf-8")
+
+    with pytest.raises(ConversionError, match="path is invalid: unsupported JSON path"):
+        convert_skill_md(
+            source,
+            tmp_path / "converted",
+            drafter=lambda markdown, keys: {
+                "skill": {"name": "demo", "actions": []},
+                "adapter": {
+                    "kind": "cli_json",
+                    "observe_command": ["demo", "status"],
+                    "state_map": {"ok": {"path": path}},
+                    "allowed_prefixes": [["demo", "check"]],
+                },
+            },
+        )
+
+    assert not (tmp_path / "converted").exists()
 
 
 def test_convert_skill_md_rejects_output_path_that_is_a_file(tmp_path: Path):
